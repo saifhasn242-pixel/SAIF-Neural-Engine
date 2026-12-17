@@ -165,7 +165,7 @@ int main(void)
     }
 
     (void)printf("circuit: %s\n", circuit->name);
-    (void)printf("live nodes: %zu\n", sne_circuit_node_count(circuit));
+    (void)printf("live nodes: %lu\n", (unsigned long)sne_circuit_node_count(circuit));
     (void)printf("structure: valid (no cycle, every gate input driven)\n\n");
 
     input_ids[0] = node_a->id;

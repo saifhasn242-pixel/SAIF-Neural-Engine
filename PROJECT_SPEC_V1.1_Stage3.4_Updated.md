@@ -6,14 +6,18 @@
 
 ## Project Status
 
-- Current Gate: Gate 4 — Circuit Representation & Analysis (Next)
-- Current Stage: Gate 3 closed — Stages 3.1 through 3.6 completed and verified
-- Latest Completed Stage: Stage 3.6 — Boolean Simplification (Quine–McCluskey)
+- Current Gate: Gate 5 — Machine Learning Engine (Next)
+- Current Stage: Gate 4 closed — Stages 4.1 through 4.3 completed and verified
+- Latest Completed Stage: Stage 4.3 — Circuit Verification (structure, truth table, comparison)
 - Gate 3 Status: Completed
+- Gate 4 Status: Completed
 - Stage 3.4 Status: Completed and Verified
 - Stage 3.5 Status: Completed and Verified
 - Stage 3.6 Status: Completed and Verified
-- Last Updated: December 13, 2026
+- Stage 4.1 Status: Completed and Verified
+- Stage 4.2 Status: Completed and Verified
+- Stage 4.3 Status: Completed and Verified
+- Last Updated: December 17, 2026
 
 ## Stage 3.4 – 3.6 Verification
 
@@ -36,6 +40,24 @@
 **Stage 3.5 Scope:** Deterministic equivalence checking between two Boolean expressions by comparing evaluation results across every truth-table row, returning `SneStatus` and rejecting NULL pointers, invalid inputs, and mismatched variable counts.
 
 **Stage 3.6 Scope:** Quine–McCluskey simplification producing prime implicants, followed by a Greedy prime-implicant cover. The result is verified equivalent to the original function across every row. See section 6.3 for the minimality limitation.
+
+---
+
+## Gate 4 Verification (December 17, 2026)
+
+- Circuit Unit Tests: 65/65 PASSED
+- Circuit Simulation Unit Tests: 117/117 PASSED
+- Circuit Verification Unit Tests: 103/103 PASSED
+- Total across all eleven test executables: 789 checks, 0 failures
+- Main Engine Build: PASSED (`circuit_verify.c` linked into `saif_engine.exe`)
+- GCC Compiler Warnings: None in the test builds, the engine build and the demo build
+- Practical demo program: `src/demo/circuit_demo.c` (Half Adder: structure check, truth tables, canonical and simplified SOP)
+
+Stage 4.1 Scope: Circuit graph as a DAG of typed nodes and directed edges, with create/destroy, add/remove node, add/remove edge and node lookup. A second edge driving an already driven input port and a self-loop are rejected at insertion time.
+
+Stage 4.2 Scope: Combinational signal flow. The simulation computes a topological order when it is prepared, so a circuit that cannot be ordered is rejected before any value is produced. INPUT values are kept as driven, CONSTANT nodes take their value from the simulation state, and every other node is recomputed from its input ports.
+
+Stage 4.3 Scope: Structural validation (cycles of any length, fan-in that does not match the node kind, undriven gate input ports), truth-table extraction for any live node, and comparison of a node against an expected truth table. A table whose shape differs from the input count is a caller error, not a mismatch.
 
 ---
 
@@ -526,19 +548,27 @@ weights[out * input_size + in]
 
 | Component / Gate | Status | Notes |
 |---|---|---|
-| Specification (`v1.1`) | **Updated** | Master Reference — Synced through Stage 3.6 verification (December 13, 2026) |
+| Specification (`v1.1`) | Updated | Master Reference — Synced through Stage 4.3 verification (December 17, 2026) |
 | Development Environment | **Verified** | Windows 10, VS Code, GCC (C11), `mingw32-make` |
 | **Gate 1 — Project Foundation** | **Completed** | Initial structure, `Makefile`, compatibility types, `main.c` |
 | **Gate 2 — Core System & Math** | **Completed** | Error (11/11), Memory (15/15), Math (25/25) |
 | **Gate 3 — Digital Logic Engine** | **Completed** | Stages 3.1–3.6 completed; Digital Logic (41/41), Truth Table (22/22), Boolean Expression (94/94), Equivalence (7/7), Simplification (289/289), main build/runtime passed (EXIT=0, December 13, 2026) |
-| **Gate 4 — Circuit Analysis** | Not Started | Circuit graph, simulation, error detection (MVP 1) |
+| Gate 4 — Circuit Analysis | Completed | Stages 4.1 to 4.3 completed; Circuit (65/65), Simulation (117/117), Verification (103/103), main build passed (December 17, 2026) |
 | **Gate 5 — ML Engine (C11)** | Not Started | MLP, Backprop, XOR, `.sne` serialization (MVP 2) |
 | **Gate 6 — Pretrained Models** | Not Started | Adapter interface & runtime evaluation |
 | **Gate 7 — Orchestrator** | Not Started | Task routing & Verification integration |
 | **Gate 8 — Interactive CLI** | Not Started | Unified safe user interface |
 | **Gate 9 — Expansion & TinyML** | Not Started | Mechatronics tracks & optimization |
 
-### Next Official Action — Gate 4 (Circuit Representation & Analysis)
+### Next Official Action —Gate 5 (Machine Learning Engine)
+
+Gate 4 Exit Review — Closed (December 17, 2026): the gate was closed after a clean build with zero GCC warnings, a successful full engine build with `circuit_verify.c` linked in, and 789 checks across eleven test executables with zero failures.
+
+Gate 5 — Machine Learning Engine (From Scratch in C11 — MVP 2):
+- Flat 1D contiguous weight storage with the index `weights[out * input_size + in]`.
+- Forward propagation, Sigmoid / ReLU / numerically stable Softmax, and He / Xavier initialization with a fixed seed.
+- Backpropagation with online SGD, keeping the output-gradient coupling specific to each (activation, loss) pair.
+- Binary `.sne` serialization with a validated header and rejection of corrupt or dimensionally inconsistent files.
 
 **Gate 3 Exit Review — Closed:** تم إغلاق البوابة بتاريخ December 13, 2026 بعد بناء نظيف بلا تحذيرات وتشغيل ناجح لـ `saif_engine.exe` بـ `EXIT=0`، واجتياز 504 فحصاً في الثنائيات الثمانية.
 
@@ -551,7 +581,7 @@ mingw32-make
 .\saif_engine.exe
 ```
 
-**Gate 4 — Circuit Representation & Analysis:**
+Gate 4 scope — completed and verified:
 
 - تعريف مكونات الدائرة (`Inputs`, `Outputs`, `Gates`, `Wires/Nodes`).
 - تحليل تدفق الإشارات (**Topological Evaluation**) ومحاكاة الدائرة.
