@@ -25,7 +25,7 @@ typedef enum SneCircuitNodeType {
     SNE_CIRCUIT_NODE_XNOR,
     SNE_CIRCUIT_NODE_BUFFER,
     SNE_CIRCUIT_NODE_CONSTANT
- } SneCircuitNodeType;
+} SneCircuitNodeType;
 
 /**
  * @brief Directed connection from an output port of one node
@@ -49,15 +49,15 @@ typedef struct SneCircuitNode {
     size_t id;                  /**< Stable id (slot index in the circuit). */
     SneCircuitNodeType type;    /**< Node kind. */
     char *name;                 /**< Owned copy of the name, may be NULL. */
-    uint8_t constant_value;     /**<< 0 or 1. Only for SNE_CIRCUIT_NODE_CONSTANT. */
+    uint8_t constant_value;     /**< 0 or 1. Only for SNE_CIRCUIT_NODE_CONSTANT. */
 
     SneCircuitEdge *inputs;     /**< Incoming edges. */
     size_t num_inputs;          /**< Number of incoming edges. */
-    size_t input_capacity;     /**<< Allocated incoming edge slots. */
+    size_t input_capacity;      /**< Allocated incoming edge slots. */
 
     SneCircuitEdge *outputs;    /**< Outgoing edges. */
-    size_t num_outputs;         /**<< Number of outgoing edges. */
-    size_t output_capacity;    /**<< Allocated outgoing edge slots. */
+    size_t num_outputs;         /**< Number of outgoing edges. */
+    size_t output_capacity;     /**< Allocated outgoing edge slots. */
 
     void *user_data;            /**< Caller data, never freed by SNE. */
 } SneCircuitNode;
@@ -70,10 +70,10 @@ typedef struct SneCircuitNode {
  * node ids are not reused.
  */
 typedef struct SneCircuit {
-    char *name;                 /**<< Owned copy of the circuit name, may be NULL. */
+    char *name;                 /**< Owned copy of the circuit name, may be NULL. */
     SneCircuitNode **nodes;     /**< Node slots, NULL for removed nodes. */
-    size_t num_slots;           /**<< Used slots, also the next node id. */
-    size_t num_live_nodes;       /**< Nodes still present in the graph. */
+    size_t num_slots;           /**< Used slots, also the next node id. */
+    size_t num_live_nodes;      /**< Nodes still present in the graph. */
     size_t capacity;            /**< Allocated node slots. */
 } SneCircuit;
 
