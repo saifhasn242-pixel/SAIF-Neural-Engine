@@ -8,7 +8,7 @@ TARGET = saif_engine.exe
 SRC = $(wildcard src/*.c src/core/*.c src/ai/*.c src/engineering/digital_logic/*.c)
 HEADERS = $(wildcard include/*.h include/core/*.h include/ai/*.h include/engineering/*.h)
 
-TEST_BINS = test_error.exe test_memory.exe test_math.exe test_digital_logic.exe test_truth_table.exe test_boolean_expression.exe test_boolean_equivalence.exe test_boolean_simplification.exe test_circuit.exe test_circuit_sim.exe test_circuit_verify.exe test_network.exe test_activation.exe test_forward.exe
+TEST_BINS = test_error.exe test_memory.exe test_math.exe test_digital_logic.exe test_truth_table.exe test_boolean_expression.exe test_boolean_equivalence.exe test_boolean_simplification.exe test_circuit.exe test_circuit_sim.exe test_circuit_verify.exe test_network.exe test_activation.exe test_forward.exe test_init.exe
 all: $(TARGET)
 
 $(TARGET): $(SRC) $(HEADERS)
@@ -56,6 +56,9 @@ test_activation.exe: tests/test_activation.c src/ai/activation.c src/core/math_o
 test_forward.exe: tests/test_forward.c src/ai/forward.c src/ai/activation.c src/ai/network.c src/core/math_ops.c src/core/sne_memory.c src/core/sne_error.c $(HEADERS)
 	$(CC) $(CFLAGS) $(INCLUDES) $^ -o $@ $(LIBS)
 
+test_init.exe: tests/test_init.c src/ai/init.c src/ai/forward.c src/ai/activation.c src/ai/network.c src/core/math_ops.c src/core/sne_memory.c src/core/sne_error.c $(HEADERS)
+	$(CC) $(CFLAGS) $(INCLUDES) $^ -o $@ $(LIBS)
+
 circuit_demo.exe: src/demo/circuit_demo.c src/engineering/digital_logic/circuit_verify.c src/engineering/digital_logic/circuit_sim.c src/engineering/digital_logic/circuit.c src/engineering/digital_logic/truth_table.c src/engineering/digital_logic/boolean_expression.c src/engineering/digital_logic/boolean_simplification.c src/engineering/digital_logic/boolean_equivalence.c src/core/sne_memory.c src/core/sne_error.c $(HEADERS)
 	$(CC) $(CFLAGS) $(INCLUDES) src/demo/circuit_demo.c src/engineering/digital_logic/circuit_verify.c src/engineering/digital_logic/circuit_sim.c src/engineering/digital_logic/circuit.c src/engineering/digital_logic/truth_table.c src/engineering/digital_logic/boolean_expression.c src/engineering/digital_logic/boolean_simplification.c src/engineering/digital_logic/boolean_equivalence.c src/core/sne_memory.c src/core/sne_error.c -o $@ $(LIBS)
 
@@ -74,6 +77,7 @@ test: $(TEST_BINS)
 	.\test_network.exe
 	.\test_activation.exe
 	.\test_forward.exe
+	.\test_init.exe
 
 demo: circuit_demo.exe
 	.\circuit_demo.exe
@@ -94,6 +98,7 @@ clean:
 	cmd /C "if exist test_network.exe del /Q test_network.exe"
 	cmd /C "if exist test_activation.exe del /Q test_activation.exe"
 	cmd /C "if exist test_forward.exe del /Q test_forward.exe"
+	cmd /C "if exist test_init.exe del /Q test_init.exe"
 	cmd /C "if exist circuit_demo.exe del /Q circuit_demo.exe"
 
 .PHONY: all test demo clean
