@@ -125,7 +125,7 @@ static SneStatus sne_circuit_sim_eval_node(
         if (node->num_inputs != 0U) {
             return SNE_ERR_INVALID_ARG;
         }
-        *out_value = (uint8_t)(node->constant_value != 0U ? 1U : 0U);
+        *out_value = (uint8_t)(sim->values[node->id] != 0U ? 1U : 0U);
         return SNE_OK;
 
     case SNE_CIRCUIT_NODE_NOT:
