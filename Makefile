@@ -8,7 +8,7 @@ TARGET = saif_engine.exe
 SRC = $(wildcard src/*.c src/core/*.c src/engineering/digital_logic/*.c)
 HEADERS = $(wildcard include/*.h include/core/*.h include/ai/*.h include/engineering/*.h)
 
-TEST_BINS = test_error.exe test_memory.exe test_math.exe test_digital_logic.exe test_truth_table.exe test_boolean_expression.exe test_boolean_equivalence.exe test_boolean_simplification.exe test_circuit.exe
+TEST_BINS = test_error.exe test_memory.exe test_math.exe test_digital_logic.exe test_truth_table.exe test_boolean_expression.exe test_boolean_equivalence.exe test_boolean_simplification.exe test_circuit.exe test_circuit_sim.exe
 all: $(TARGET)
 
 $(TARGET): $(SRC) $(HEADERS)
@@ -41,6 +41,9 @@ test_boolean_simplification.exe: tests/test_boolean_simplification.c src/enginee
 test_circuit.exe: tests/test_circuit.c src/engineering/digital_logic/circuit.c src/core/sne_memory.c src/core/sne_error.c $(HEADERS)
 	$(CC) $(CFLAGS) $(INCLUDES) $^ -o $@ $(LIBS)
 
+test_circuit_sim.exe: tests/test_circuit_sim.c src/engineering/digital_logic/circuit_sim.c src/engineering/digital_logic/circuit.c src/core/sne_memory.c src/core/sne_error.c $(HEADERS)
+	$(CC) $(CFLAGS) $(INCLUDES) $^ -o $@ $(LIBS)
+
 test: $(TEST_BINS)
 	.\test_error.exe
 	.\test_memory.exe
@@ -51,6 +54,7 @@ test: $(TEST_BINS)
 	.\test_boolean_equivalence.exe
 	.\test_boolean_simplification.exe
 	.\test_circuit.exe
+	.\test_circuit_sim.exe
 
 clean:
 	cmd /C "if exist $(TARGET) del /Q $(TARGET)"
@@ -63,6 +67,7 @@ clean:
 	cmd /C "if exist test_boolean_equivalence.exe del /Q test_boolean_equivalence.exe"
 	cmd /C "if exist test_boolean_simplification.exe del /Q test_boolean_simplification.exe"
 	cmd /C "if exist test_circuit.exe del /Q test_circuit.exe"
+	cmd /C "if exist test_circuit_sim.exe del /Q test_circuit_sim.exe"
 	
 
 .PHONY: all test clean
