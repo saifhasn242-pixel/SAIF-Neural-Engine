@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include "ai/loss.h"
+#include "ai/neural_network.h"
 #include "ai/nn_types.h"
 #include "core/sne_core.h"
 
