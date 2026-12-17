@@ -47,6 +47,9 @@ test_circuit_sim.exe: tests/test_circuit_sim.c src/engineering/digital_logic/cir
 test_circuit_verify.exe: tests/test_circuit_verify.c src/engineering/digital_logic/circuit_verify.c src/engineering/digital_logic/circuit_sim.c src/engineering/digital_logic/circuit.c src/engineering/digital_logic/truth_table.c src/core/sne_memory.c src/core/sne_error.c $(HEADERS)
 	$(CC) $(CFLAGS) $(INCLUDES) $^ -o $@ $(LIBS)
 
+circuit_demo.exe: src/demo/circuit_demo.c src/engineering/digital_logic/circuit_verify.c src/engineering/digital_logic/circuit_sim.c src/engineering/digital_logic/circuit.c src/engineering/digital_logic/truth_table.c src/engineering/digital_logic/boolean_expression.c src/engineering/digital_logic/boolean_simplification.c src/engineering/digital_logic/boolean_equivalence.c src/core/sne_memory.c src/core/sne_error.c $(HEADERS)
+	$(CC) $(CFLAGS) $(INCLUDES) src/demo/circuit_demo.c src/engineering/digital_logic/circuit_verify.c src/engineering/digital_logic/circuit_sim.c src/engineering/digital_logic/circuit.c src/engineering/digital_logic/truth_table.c src/engineering/digital_logic/boolean_expression.c src/engineering/digital_logic/boolean_simplification.c src/engineering/digital_logic/boolean_equivalence.c src/core/sne_memory.c src/core/sne_error.c -o $@ $(LIBS)
+
 test: $(TEST_BINS)
 	.\test_error.exe
 	.\test_memory.exe
@@ -59,6 +62,9 @@ test: $(TEST_BINS)
 	.\test_circuit.exe
 	.\test_circuit_sim.exe
 	.\test_circuit_verify.exe
+
+demo: circuit_demo.exe
+	.\circuit_demo.exe
 
 clean:
 	cmd /C "if exist $(TARGET) del /Q $(TARGET)"
@@ -73,6 +79,7 @@ clean:
 	cmd /C "if exist test_circuit.exe del /Q test_circuit.exe"
 	cmd /C "if exist test_circuit_sim.exe del /Q test_circuit_sim.exe"
 	cmd /C "if exist test_circuit_verify.exe del /Q test_circuit_verify.exe"
+	cmd /C "if exist circuit_demo.exe del /Q circuit_demo.exe"
 	
 
-.PHONY: all test clean
+.PHONY: all test demo clean
