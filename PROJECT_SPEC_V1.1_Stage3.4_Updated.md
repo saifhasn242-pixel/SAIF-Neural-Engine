@@ -472,6 +472,27 @@ weights[out * input_size + in]
 2. حفظ النموذج في `models/xor.sne` وإعادة تحميله في تشغيل جديد مع تطابق التوقعات.
 3. اختبار ملف `.sne` تالف أو غير مترابط الأبعاد والتأكد من رفضه بأمان دون تسريب ذاكرة.
 
+#### Gate 5 Stage Plan (December 17, 2026)
+
+| Stage | Scope | Files (planned) |
+|---|---|---|
+| 5.1 | Network core: create/destroy, flat layout, validation | `neural_network.h`, `network.c`, `test_network.c` |
+| 5.2 | Activations and forward propagation | `activation.c`, `forward.c` |
+| 5.3 | He / Xavier initialization with a fixed seed | `init.c` |
+| 5.4 | Loss, output-gradient coupling, backprop, online SGD | `loss.c`, `backprop.c` |
+| 5.5 | Binary .sne save/load with validation | `serialize.c` |
+| 5.6 | XOR training demo and Gate 5 exit review | `xor_demo.c` |
+
+Stage 5.1 — Network Core (scope):
+- Create a Network from an array of layer sizes and an array of ActivationType. Every Layer gets `weights[output_size * input_size]`, `biases[output_size]`, `z`, `a` and `delta`, all zero-initialized and all checked after allocation.
+- A failed allocation at any point frees everything already allocated and returns the error; the output Network is zero-initialized first.
+- Destroy frees every buffer through SNE_SAFE_FREE and is safe on a zeroed Network.
+- Validation rejects NULL pointers, fewer than one layer, a zero size, size_t overflow in `output_size * input_size`, and an unknown ActivationType.
+- Accessors for a weight by (layer, out, in) with bounds checking.
+- Out of scope for 5.1: activations, forward pass, initialization, training, serialization.
+
+Stage 5.1 acceptance: unit tests all PASS with zero warnings under `-Wall -Wextra -Wpedantic`, failure-injection tests for allocation paths, and no regression in the existing eleven test executables.
+
 ---
 
 ### Gate 6 — Pretrained Model Integration
