@@ -69,10 +69,11 @@ SneStatus sne_circuit_sim_set_input(
 /**
  * @brief Evaluate every node once, in topological order.
  *
- * INPUT values are kept as driven, CONSTANT nodes take their stored
- * value, every other node is recomputed from its input ports. A node
- * whose input ports are not fully driven, or whose fan-in does not
- * match its kind, is rejected with SNE_ERR_INVALID_ARG.
+ * INPUT values are kept as driven, CONSTANT nodes take their value from
+ * the simulation state (set with sne_circuit_sim_set_input), and every
+ * other node is recomputed from its input ports. A node whose input ports
+ * are not fully driven, or whose fan-in does not match its kind, is
+ * rejected with SNE_ERR_INVALID_ARG.
  * @return SNE_OK, SNE_ERR_NULL_PTR, SNE_ERR_INVALID_FORMAT,
  *         SNE_ERR_OUT_OF_RANGE or SNE_ERR_INVALID_ARG.
  */
