@@ -296,9 +296,21 @@ int main(void)
      * model block after them is symmetric: every branch runs exactly nine
      * checks, so the total is the same whether the model file is present,
      * absent, or the runtime never loaded at all.
+     *
+     * Stage 6.11 adds the run to the same block. Six refusals run before any
+     * session exists, and every branch below runs exactly six more, so the
+     * total stays fixed at twelve whatever the machine has.
      */
     {
         size_t count = 123u;
+        float  in_values[2];
+        float  out_values[2];
+        size_t written = 123u;
+
+        in_values[0]  = 3.5f;
+        in_values[1]  = -1.25f;
+        out_values[0] = 0.0f;
+        out_values[1] = 0.0f;
 
         check(sne_backend_onnx_session_input_count(NULL) == SNE_ERR_NULL_PTR,
               "count: rejects a NULL out pointer");
@@ -321,6 +333,18 @@ int main(void)
               "names: the output name rejects a NULL buffer");
         check(sne_backend_onnx_session_output_name(0u, buffer, sizeof buffer) == SNE_ERR_INVALID_ARG,
               "names: the output name refuses without a session");
+
+        check(sne_backend_onnx_run(NULL, 2u, out_values, 2u, &written) == SNE_ERR_NULL_PTR,
+              "run: rejects a NULL input");
+        check(written == 0u, "run: leaves the out length zero on refusal");
+        check(sne_backend_onnx_run(in_values, 2u, NULL, 2u, &written) == SNE_ERR_NULL_PTR,
+              "run: rejects a NULL output");
+        check(sne_backend_onnx_run(in_values, 2u, out_values, 2u, NULL) == SNE_ERR_NULL_PTR,
+              "run: rejects a NULL out length");
+        check(sne_backend_onnx_run(in_values, 0u, out_values, 2u, &written) == SNE_ERR_INVALID_ARG,
+              "run: rejects a zero input length");
+        check(sne_backend_onnx_run(in_values, 2u, out_values, 2u, &written) == SNE_ERR_INVALID_ARG,
+              "run: refuses without a session");
 
 #if SNE_ONNX_HEADER_AVAILABLE
         {
@@ -355,6 +379,23 @@ int main(void)
                     check(tiny[0] == '\0', "names: the buffer stays empty on overflow");
                     check(sne_backend_onnx_session_input_name(1u, buffer, sizeof buffer) == SNE_ERR_INVALID_ARG,
                           "names: an out of range index is refused");
+
+                    check(sne_backend_onnx_run(in_values, 2u, out_values, 2u, &written) == SNE_OK &&
+                          out_values[0] == 3.5f && out_values[1] == -1.25f,
+                          "run: the identity model copies the input");
+                    check(written == 2u, "run: the identity model reports two elements");
+
+                    out_values[0] = 0.0f;
+                    out_values[1] = 0.0f;
+                    check(sne_backend_onnx_run(in_values, 2u, out_values, 1u, &written) == SNE_ERR_OVERFLOW,
+                          "run: a short output buffer is refused");
+                    check(out_values[0] == 0.0f && out_values[1] == 0.0f,
+                          "run: a refused run leaves the output untouched");
+                    check(sne_backend_onnx_run(in_values, 1u, out_values, 2u, &written) == SNE_ERR_INVALID_ARG,
+                          "run: a wrong input length is refused");
+                    check(sne_backend_onnx_run(in_values, 2u, out_values, 2u, &written) == SNE_OK &&
+                          out_values[0] == 3.5f && out_values[1] == -1.25f,
+                          "run: a second run repeats the first");
                 } else {
                     check(session_status == SNE_ERR_FILE_IO, "session: the model file is absent");
                     check(sne_backend_onnx_session_ready() == 0, "session: no session is left behind");
@@ -367,6 +408,18 @@ int main(void)
                     check(sne_backend_onnx_session_output_name(0u, buffer, sizeof buffer) == SNE_ERR_INVALID_ARG,
                           "names: the output name refuses without a session");
                     check(buffer[0] == '\0', "names: the buffer stays empty without a session");
+
+                    check(sne_backend_onnx_run(in_values, 2u, out_values, 2u, &written) == SNE_ERR_INVALID_ARG,
+                          "run: refuses without a session");
+                    check(written == 0u, "run: leaves the out length zero without a session");
+                    check(out_values[0] == 0.0f && out_values[1] == 0.0f,
+                          "run: the output stays untouched without a session");
+                    check(sne_backend_onnx_run(in_values, 0u, out_values, 2u, &written) == SNE_ERR_INVALID_ARG,
+                          "run: a zero input length is refused without a session");
+                    check(sne_backend_onnx_run(NULL, 2u, out_values, 2u, &written) == SNE_ERR_NULL_PTR,
+                          "run: a NULL input is refused without a session");
+                    check(sne_backend_onnx_run(in_values, 2u, out_values, 2u, NULL) == SNE_ERR_NULL_PTR,
+                          "run: a NULL out length is refused without a session");
                 }
             } else {
                 check(sne_backend_onnx_env_ready() == 0, "env: the runtime did not load so no env exists");
@@ -382,6 +435,18 @@ int main(void)
                 check(sne_backend_onnx_session_output_name(0u, buffer, sizeof buffer) == SNE_ERR_INVALID_ARG,
                       "names: the output name refuses without a session");
                 check(buffer[0] == '\0', "names: the buffer stays empty without a session");
+
+                check(sne_backend_onnx_run(in_values, 2u, out_values, 2u, &written) == SNE_ERR_INVALID_ARG,
+                      "run: refuses without an env");
+                check(written == 0u, "run: leaves the out length zero without an env");
+                check(out_values[0] == 0.0f && out_values[1] == 0.0f,
+                      "run: the output stays untouched without an env");
+                check(sne_backend_onnx_run(in_values, 0u, out_values, 2u, &written) == SNE_ERR_INVALID_ARG,
+                      "run: a zero input length is refused without an env");
+                check(sne_backend_onnx_run(NULL, 2u, out_values, 2u, &written) == SNE_ERR_NULL_PTR,
+                      "run: a NULL input is refused without an env");
+                check(sne_backend_onnx_run(in_values, 2u, out_values, 2u, NULL) == SNE_ERR_NULL_PTR,
+                      "run: a NULL out length is refused without an env");
             }
 
             sne_backend_onnx_unload_runtime();
@@ -402,6 +467,19 @@ int main(void)
         check(sne_backend_onnx_session_output_name(0u, buffer, sizeof buffer) == SNE_ERR_INVALID_ARG,
               "names: the output name refuses without a session");
         check(buffer[0] == '\0', "names: the buffer stays empty without a session");
+
+        check(sne_backend_onnx_run(in_values, 2u, out_values, 2u, &written) == SNE_ERR_INVALID_ARG,
+              "run: refuses without the header");
+        check(written == 0u, "run: leaves the out length zero without the header");
+        check(out_values[0] == 0.0f && out_values[1] == 0.0f,
+              "run: the output stays untouched without the header");
+        check(sne_backend_onnx_run(in_values, 0u, out_values, 2u, &written) == SNE_ERR_INVALID_ARG,
+              "run: a zero input length is refused without the header");
+        check(sne_backend_onnx_run(NULL, 2u, out_values, 2u, &written) == SNE_ERR_NULL_PTR,
+              "run: a NULL input is refused without the header");
+        check(sne_backend_onnx_run(in_values, 2u, out_values, 2u, NULL) == SNE_ERR_NULL_PTR,
+              "run: a NULL out length is refused without the header");
+
         sne_backend_onnx_unload_runtime();
         check(sne_backend_onnx_env_ready() == 0 && sne_backend_onnx_session_ready() == 0,
               "unload: releases the env and the session");

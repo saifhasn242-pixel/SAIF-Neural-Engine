@@ -246,6 +246,35 @@ SneStatus sne_backend_onnx_session_output_count(size_t *out_count);
 SneStatus sne_backend_onnx_session_input_name(size_t index, char *out_name, size_t out_size);
 SneStatus sne_backend_onnx_session_output_name(size_t index, char *out_name, size_t out_size);
 
+/*
+ * Stage 6.11 - the run.
+ *
+ * Knowing the shape is not the same as using it. This stage makes the first
+ * call that produces a number: Run, with one float32 input and one float32
+ * output.
+ *
+ * The tensor is built around the caller buffer and not copied into a new
+ * one, so CreateTensorWithDataAsOrtValue is used and the buffer has to stay
+ * alive until Run returns. The header says so itself: p_data is owned by
+ * the caller and ReleaseValue will not release it. The shape is read from
+ * the session through SessionGetInputTypeInfo, so a model of a different
+ * rank works without a change here.
+ *
+ * CastTypeInfoToTensorInfo returns a borrowed pointer, not an owned one. It
+ * dies with the OrtTypeInfo it came from, so ReleaseTypeInfo is called once
+ * and the tensor info is never released on its own.
+ *
+ * Every refusal writes zero to out_length first, so a caller that ignores
+ * the status cannot read a stale count. An input length that does not match
+ * the declared element count reports SNE_ERR_INVALID_ARG before any tensor
+ * is created, and an output buffer that is too small reports
+ * SNE_ERR_OVERFLOW and is left untouched.
+ */
+
+SneStatus sne_backend_onnx_run(const float *input, size_t input_length,
+                               float *output, size_t output_capacity,
+                               size_t *out_length);
+
 #ifdef __cplusplus
 }
 #endif

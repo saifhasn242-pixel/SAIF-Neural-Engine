@@ -758,3 +758,316 @@ SneStatus sne_backend_onnx_session_output_name(size_t index, char *out_name, siz
     return SNE_ERR_INVALID_ARG;
 #endif
 }
+
+/*
+ * Stage 6.11 - the run.
+ *
+ * The shape is read from the session and not assumed, so a model whose
+ * input is [1,2] and a model whose input is [3,4,5] both work. The rank is
+ * capped at SNE_ONNX_MAX_RANK because the dimensions are copied into a
+ * fixed array on the stack: a graph that declares more axes than that is
+ * refused with SNE_ERR_OVERFLOW instead of writing past the array.
+ */
+
+#if SNE_ONNX_HEADER_AVAILABLE
+#define SNE_ONNX_MAX_RANK ((size_t)8u)
+#define SNE_ONNX_MAX_NAME ((size_t)128u)
+
+/*
+ * CastTypeInfoToTensorInfo returns a borrowed pointer. It is owned by the
+ * OrtTypeInfo and dies with it, so ReleaseTypeInfo is the only release here
+ * and the tensor info is never freed on its own.
+ */
+static SneStatus onnx_tensor_shape(int is_input, size_t index, int64_t *dims,
+                                   size_t dims_capacity, size_t *out_rank,
+                                   size_t *out_elements)
+{
+    const OrtApi *api = onnx_api();
+    OrtTypeInfo  *type_info = NULL;
+    const OrtTensorTypeAndShapeInfo *tensor_info = NULL;
+    OrtStatus    *ort_status;
+    size_t        rank = 0u;
+    size_t        elements = 0u;
+
+    if (dims == NULL || out_rank == NULL || out_elements == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    *out_rank = 0u;
+    *out_elements = 0u;
+    if (dims_capacity == 0u) {
+        return SNE_ERR_INVALID_ARG;
+    }
+    if (api == NULL || g_session == NULL) {
+        return SNE_ERR_INVALID_ARG;
+    }
+
+    ort_status = (is_input != 0)
+        ? api->SessionGetInputTypeInfo(g_session, index, &type_info)
+        : api->SessionGetOutputTypeInfo(g_session, index, &type_info);
+    if (ort_status != NULL) {
+        api->ReleaseStatus(ort_status);
+        return SNE_ERR_INVALID_FORMAT;
+    }
+    if (type_info == NULL) {
+        return SNE_ERR_INVALID_FORMAT;
+    }
+
+    ort_status = api->CastTypeInfoToTensorInfo(type_info, &tensor_info);
+    if (ort_status != NULL) {
+        api->ReleaseStatus(ort_status);
+        api->ReleaseTypeInfo(type_info);
+        return SNE_ERR_INVALID_FORMAT;
+    }
+    if (tensor_info == NULL) {
+        api->ReleaseTypeInfo(type_info);
+        return SNE_ERR_INVALID_FORMAT;
+    }
+
+    ort_status = api->GetDimensionsCount(tensor_info, &rank);
+    if (ort_status != NULL) {
+        api->ReleaseStatus(ort_status);
+        api->ReleaseTypeInfo(type_info);
+        return SNE_ERR_INVALID_FORMAT;
+    }
+    if (rank == 0u || rank > dims_capacity) {
+        api->ReleaseTypeInfo(type_info);
+        return SNE_ERR_OVERFLOW;
+    }
+
+    ort_status = api->GetDimensions(tensor_info, dims, rank);
+    if (ort_status != NULL) {
+        api->ReleaseStatus(ort_status);
+        api->ReleaseTypeInfo(type_info);
+        return SNE_ERR_INVALID_FORMAT;
+    }
+
+    ort_status = api->GetTensorShapeElementCount(tensor_info, &elements);
+    if (ort_status != NULL) {
+        api->ReleaseStatus(ort_status);
+        api->ReleaseTypeInfo(type_info);
+        return SNE_ERR_INVALID_FORMAT;
+    }
+
+    api->ReleaseTypeInfo(type_info);
+
+    if (elements == 0u) {
+        return SNE_ERR_INVALID_FORMAT;
+    }
+
+    *out_rank = rank;
+    *out_elements = elements;
+    return SNE_OK;
+}
+#endif
+
+SneStatus sne_backend_onnx_run(const float *input, size_t input_length,
+                               float *output, size_t output_capacity,
+                               size_t *out_length)
+{
+    if (out_length == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    *out_length = 0u;
+
+    if (input == NULL || output == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    if (input_length == 0u || output_capacity == 0u) {
+        return SNE_ERR_INVALID_ARG;
+    }
+
+#if SNE_ONNX_HEADER_AVAILABLE
+    {
+        const OrtApi *api = onnx_api();
+        OrtMemoryInfo *memory_info = NULL;
+        OrtValue      *input_value = NULL;
+        OrtValue      *output_value = NULL;
+        OrtTensorTypeAndShapeInfo *output_info = NULL;
+        OrtStatus     *ort_status;
+        const char    *input_names[1];
+        const char    *output_names[1];
+        const OrtValue *inputs[1];
+        OrtValue      *outputs[1];
+        char           input_name[SNE_ONNX_MAX_NAME];
+        char           output_name[SNE_ONNX_MAX_NAME];
+        int64_t        input_dims[SNE_ONNX_MAX_RANK];
+        int64_t        output_dims[SNE_ONNX_MAX_RANK];
+        size_t         input_rank = 0u;
+        size_t         output_rank = 0u;
+        size_t         input_elements = 0u;
+        size_t         output_elements = 0u;
+        size_t         produced = 0u;
+        size_t         input_bytes;
+        int            is_tensor = 0;
+        void          *raw = NULL;
+        SneStatus      status;
+
+        if (api == NULL || g_session == NULL) {
+            return SNE_ERR_INVALID_ARG;
+        }
+
+        status = onnx_tensor_shape(1, 0u, input_dims, SNE_ONNX_MAX_RANK,
+                                   &input_rank, &input_elements);
+        if (status != SNE_OK) {
+            return status;
+        }
+        status = onnx_tensor_shape(0, 0u, output_dims, SNE_ONNX_MAX_RANK,
+                                   &output_rank, &output_elements);
+        if (status != SNE_OK) {
+            return status;
+        }
+
+        /*
+         * The length is checked against the declared element count before
+         * any tensor exists, so a caller that passes the wrong number of
+         * floats is refused instead of having the runtime read past the
+         * buffer.
+         */
+        if (input_length != input_elements) {
+            return SNE_ERR_INVALID_ARG;
+        }
+        if (output_capacity < output_elements) {
+            return SNE_ERR_OVERFLOW;
+        }
+        if (input_length > (SIZE_MAX / sizeof(float))) {
+            return SNE_ERR_OVERFLOW;
+        }
+        input_bytes = input_length * sizeof(float);
+
+        status = sne_backend_onnx_session_input_name(0u, input_name, sizeof input_name);
+        if (status != SNE_OK) {
+            return status;
+        }
+        status = sne_backend_onnx_session_output_name(0u, output_name, sizeof output_name);
+        if (status != SNE_OK) {
+            return status;
+        }
+
+        ort_status = api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &memory_info);
+        if (ort_status != NULL) {
+            api->ReleaseStatus(ort_status);
+            return SNE_ERR_INVALID_FORMAT;
+        }
+        if (memory_info == NULL) {
+            return SNE_ERR_INVALID_FORMAT;
+        }
+
+        /*
+         * The buffer is not copied: the header states that p_data is owned
+         * by the caller and that ReleaseValue will not release it. The cast
+         * drops const only because the signature asks for void *, and the
+         * runtime does not write to an input tensor.
+         */
+        ort_status = api->CreateTensorWithDataAsOrtValue(memory_info, (void *)input,
+                                                        input_bytes, input_dims, input_rank,
+                                                        ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT,
+                                                        &input_value);
+        if (ort_status != NULL) {
+            api->ReleaseStatus(ort_status);
+            status = SNE_ERR_INVALID_FORMAT;
+            goto done;
+        }
+        if (input_value == NULL) {
+            status = SNE_ERR_INVALID_FORMAT;
+            goto done;
+        }
+
+        input_names[0]  = input_name;
+        output_names[0] = output_name;
+        inputs[0]       = input_value;
+        outputs[0]      = NULL;
+
+        ort_status = api->Run(g_session, NULL, input_names, inputs, 1u,
+                              output_names, 1u, outputs);
+        if (ort_status != NULL) {
+            api->ReleaseStatus(ort_status);
+            status = SNE_ERR_INVALID_FORMAT;
+            goto done;
+        }
+
+        output_value = outputs[0];
+        if (output_value == NULL) {
+            status = SNE_ERR_INVALID_FORMAT;
+            goto done;
+        }
+
+        ort_status = api->IsTensor(output_value, &is_tensor);
+        if (ort_status != NULL) {
+            api->ReleaseStatus(ort_status);
+            status = SNE_ERR_INVALID_FORMAT;
+            goto done;
+        }
+        if (is_tensor == 0) {
+            status = SNE_ERR_INVALID_FORMAT;
+            goto done;
+        }
+
+        ort_status = api->GetTensorTypeAndShape(output_value, &output_info);
+        if (ort_status != NULL) {
+            api->ReleaseStatus(ort_status);
+            status = SNE_ERR_INVALID_FORMAT;
+            goto done;
+        }
+        if (output_info == NULL) {
+            status = SNE_ERR_INVALID_FORMAT;
+            goto done;
+        }
+
+        ort_status = api->GetTensorShapeElementCount(output_info, &produced);
+        api->ReleaseTensorTypeAndShapeInfo(output_info);
+        output_info = NULL;
+        if (ort_status != NULL) {
+            api->ReleaseStatus(ort_status);
+            status = SNE_ERR_INVALID_FORMAT;
+            goto done;
+        }
+
+        /*
+         * The declared output count and the produced count are compared
+         * before the copy. A graph that declares [1,2] and returns [1,3]
+         * would otherwise write past the caller buffer, and that is a bounds
+         * check, not a shape check.
+         */
+        if (produced != output_elements) {
+            status = SNE_ERR_INVALID_FORMAT;
+            goto done;
+        }
+
+        ort_status = api->GetTensorMutableData(output_value, &raw);
+        if (ort_status != NULL) {
+            api->ReleaseStatus(ort_status);
+            status = SNE_ERR_INVALID_FORMAT;
+            goto done;
+        }
+        if (raw == NULL) {
+            status = SNE_ERR_INVALID_FORMAT;
+            goto done;
+        }
+
+        memcpy(output, raw, produced * sizeof(float));
+        *out_length = produced;
+        status = SNE_OK;
+
+    done:
+        if (output_info != NULL) {
+            api->ReleaseTensorTypeAndShapeInfo(output_info);
+        }
+        if (output_value != NULL) {
+            api->ReleaseValue(output_value);
+        }
+        if (input_value != NULL) {
+            api->ReleaseValue(input_value);
+        }
+        if (memory_info != NULL) {
+            api->ReleaseMemoryInfo(memory_info);
+        }
+        return status;
+    }
+#else
+    (void)input;
+    (void)input_length;
+    (void)output;
+    (void)output_capacity;
+    return SNE_ERR_INVALID_ARG;
+#endif
+}
