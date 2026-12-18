@@ -1,7 +1,9 @@
 #include "ai/backend_onnx.h"
 
+#include <stdio.h>
 #include <string.h>
 
+#include "core/sne_memory.h"
 #include "platform/sne_dynlib.h"
 
 #if defined(SNE_WITH_ONNX) && !SNE_ONNX_HEADER_AVAILABLE
@@ -22,6 +24,22 @@ static const void            *g_api_table = NULL;
 static void                  *g_library   = NULL;
 static int                    g_loaded    = 0;
 static SneOnnxLoadStep        g_last_step = SNE_ONNX_STEP_NONE;
+
+#if SNE_ONNX_HEADER_AVAILABLE
+static OrtEnv     *g_env     = NULL;
+static OrtSession *g_session = NULL;
+
+/*
+ * The table is kept as const void * so this header does not have to name
+ * OrtApi, and it is cast back here. The cast is safe because the only
+ * writer is sne_backend_onnx_resolve_api, which stores exactly the pointer
+ * that get_api returned.
+ */
+static const OrtApi *onnx_api(void)
+{
+    return (const OrtApi *)g_api_table;
+}
+#endif
 
 int sne_backend_onnx_compiled(void)
 {
@@ -113,6 +131,10 @@ const char *sne_backend_onnx_step_name(SneOnnxLoadStep step)
         return "bind";
     case SNE_ONNX_STEP_API:
         return "api";
+    case SNE_ONNX_STEP_ENV:
+        return "env";
+    case SNE_ONNX_STEP_SESSION:
+        return "session";
     default:
         break;
     }
@@ -199,8 +221,18 @@ SneStatus sne_backend_onnx_load_runtime(void)
     return sne_backend_onnx_load_runtime_from(SNE_ONNX_LIBRARY_NAME);
 }
 
+/*
+ * Stage 6.9 - the release order.
+ *
+ * ReleaseSession and ReleaseEnv are function pointers inside the library, so
+ * they have to run while the handle is still open and while the table is
+ * still resolved. The session goes first because it holds a reference to the
+ * environment, then the environment, then the seam, then the handle.
+ */
 void sne_backend_onnx_unload_runtime(void)
 {
+    sne_backend_onnx_release_session();
+    sne_backend_onnx_release_env();
     sne_backend_onnx_unbind();
 
     if (g_library != NULL) {
@@ -263,5 +295,234 @@ SneStatus sne_backend_onnx_resolve_api(void)
     return SNE_OK;
 #else
     return SNE_ERR_INVALID_ARG;
+#endif
+}
+
+/*
+ * Stage 6.9 - the environment and the session.
+ *
+ * Everything below runs only in a build that saw the header. The default
+ * build keeps the same three answers it gave in Stage 6.8: no environment,
+ * no session, and SNE_ERR_INVALID_ARG from every call that would need the
+ * table.
+ */
+int sne_backend_onnx_env_ready(void)
+{
+#if SNE_ONNX_HEADER_AVAILABLE
+    return (g_env != NULL) ? 1 : 0;
+#else
+    return 0;
+#endif
+}
+
+int sne_backend_onnx_session_ready(void)
+{
+#if SNE_ONNX_HEADER_AVAILABLE
+    return (g_session != NULL) ? 1 : 0;
+#else
+    return 0;
+#endif
+}
+
+SneStatus sne_backend_onnx_create_env(void)
+{
+#if SNE_ONNX_HEADER_AVAILABLE
+    const OrtApi *api = onnx_api();
+    OrtStatus    *ort_status;
+    OrtEnv       *env = NULL;
+
+    if (api == NULL) {
+        return SNE_ERR_INVALID_ARG;
+    }
+    if (g_env != NULL) {
+        return SNE_OK;
+    }
+
+    ort_status = api->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "sne", &env);
+    if (ort_status != NULL) {
+        api->ReleaseStatus(ort_status);
+        return SNE_ERR_INVALID_FORMAT;
+    }
+    if (env == NULL) {
+        return SNE_ERR_INVALID_FORMAT;
+    }
+
+    g_env = env;
+    return SNE_OK;
+#else
+    return SNE_ERR_INVALID_ARG;
+#endif
+}
+
+#if SNE_ONNX_HEADER_AVAILABLE
+/*
+ * A model file is read whole because CreateSessionFromArray takes bytes and
+ * a length. The cap keeps a wrong path from turning into a huge allocation,
+ * and the size is checked before sne_alloc is called, so the multiplication
+ * cannot overflow.
+ */
+#define SNE_ONNX_MAX_MODEL_BYTES ((size_t)512u * 1024u * 1024u)
+
+static SneStatus onnx_read_model(const char *path, unsigned char **out_data, size_t *out_size)
+{
+    FILE          *file;
+    long           length;
+    size_t         size;
+    size_t         read_count;
+    unsigned char *data;
+    SneStatus      status;
+
+    if (path == NULL || out_data == NULL || out_size == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    *out_data = NULL;
+    *out_size = 0u;
+
+    file = fopen(path, "rb");
+    if (file == NULL) {
+        return SNE_ERR_FILE_IO;
+    }
+
+    if (fseek(file, 0L, SEEK_END) != 0) {
+        fclose(file);
+        return SNE_ERR_FILE_IO;
+    }
+
+    length = ftell(file);
+    if (length <= 0L) {
+        fclose(file);
+        return SNE_ERR_INVALID_FORMAT;
+    }
+    if ((size_t)length > SNE_ONNX_MAX_MODEL_BYTES) {
+        fclose(file);
+        return SNE_ERR_OVERFLOW;
+    }
+    if (fseek(file, 0L, SEEK_SET) != 0) {
+        fclose(file);
+        return SNE_ERR_FILE_IO;
+    }
+
+    size = (size_t)length;
+    data = (unsigned char *)sne_alloc(size, 1u, &status);
+    if (data == NULL) {
+        fclose(file);
+        return status;
+    }
+
+    read_count = fread(data, 1u, size, file);
+    fclose(file);
+
+    if (read_count != size) {
+        SNE_SAFE_FREE(data);
+        return SNE_ERR_FILE_IO;
+    }
+
+    *out_data = data;
+    *out_size = size;
+    return SNE_OK;
+}
+#endif
+
+SneStatus sne_backend_onnx_create_session(const char *model_path)
+{
+    if (model_path == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    if (model_path[0] == '\0') {
+        return SNE_ERR_INVALID_ARG;
+    }
+
+#if SNE_ONNX_HEADER_AVAILABLE
+    const OrtApi      *api = onnx_api();
+    OrtStatus         *ort_status;
+    OrtSessionOptions *options = NULL;
+    OrtSession        *session = NULL;
+    unsigned char     *model_data = NULL;
+    size_t             model_size = 0u;
+    SneStatus          status;
+
+    if (api == NULL || g_env == NULL) {
+        return SNE_ERR_INVALID_ARG;
+    }
+    if (g_session != NULL) {
+        return SNE_OK;
+    }
+
+    status = onnx_read_model(model_path, &model_data, &model_size);
+    if (status != SNE_OK) {
+        return status;
+    }
+
+    ort_status = api->CreateSessionOptions(&options);
+    if (ort_status != NULL) {
+        api->ReleaseStatus(ort_status);
+        SNE_SAFE_FREE(model_data);
+        return SNE_ERR_INVALID_FORMAT;
+    }
+    if (options == NULL) {
+        SNE_SAFE_FREE(model_data);
+        return SNE_ERR_INVALID_FORMAT;
+    }
+
+    ort_status = api->SetIntraOpNumThreads(options, 1);
+    if (ort_status != NULL) {
+        api->ReleaseStatus(ort_status);
+        api->ReleaseSessionOptions(options);
+        SNE_SAFE_FREE(model_data);
+        return SNE_ERR_INVALID_FORMAT;
+    }
+
+    ort_status = api->SetSessionGraphOptimizationLevel(options, ORT_ENABLE_BASIC);
+    if (ort_status != NULL) {
+        api->ReleaseStatus(ort_status);
+        api->ReleaseSessionOptions(options);
+        SNE_SAFE_FREE(model_data);
+        return SNE_ERR_INVALID_FORMAT;
+    }
+
+    /*
+     * The runtime copies the model into the session, so the buffer is freed
+     * as soon as the call returns, whether it succeeded or not.
+     */
+    ort_status = api->CreateSessionFromArray(g_env, model_data, model_size, options, &session);
+    api->ReleaseSessionOptions(options);
+    SNE_SAFE_FREE(model_data);
+
+    if (ort_status != NULL) {
+        api->ReleaseStatus(ort_status);
+        return SNE_ERR_INVALID_FORMAT;
+    }
+    if (session == NULL) {
+        return SNE_ERR_INVALID_FORMAT;
+    }
+
+    g_session = session;
+    return SNE_OK;
+#else
+    return SNE_ERR_INVALID_ARG;
+#endif
+}
+
+void sne_backend_onnx_release_session(void)
+{
+#if SNE_ONNX_HEADER_AVAILABLE
+    const OrtApi *api = onnx_api();
+
+    if (g_session != NULL && api != NULL) {
+        api->ReleaseSession(g_session);
+    }
+    g_session = NULL;
+#endif
+}
+
+void sne_backend_onnx_release_env(void)
+{
+#if SNE_ONNX_HEADER_AVAILABLE
+    const OrtApi *api = onnx_api();
+
+    if (g_env != NULL && api != NULL) {
+        api->ReleaseEnv(g_env);
+    }
+    g_env = NULL;
 #endif
 }

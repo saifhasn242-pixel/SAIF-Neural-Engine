@@ -129,12 +129,14 @@ void      sne_backend_onnx_unload_runtime(void);
  */
 
 typedef enum SneOnnxLoadStep {
-    SNE_ONNX_STEP_NONE   = 0,
-    SNE_ONNX_STEP_OPEN   = 1,
-    SNE_ONNX_STEP_SYMBOL = 2,
-    SNE_ONNX_STEP_ENTRY  = 3,
-    SNE_ONNX_STEP_BIND   = 4,
-    SNE_ONNX_STEP_API    = 5
+    SNE_ONNX_STEP_NONE    = 0,
+    SNE_ONNX_STEP_OPEN    = 1,
+    SNE_ONNX_STEP_SYMBOL  = 2,
+    SNE_ONNX_STEP_ENTRY   = 3,
+    SNE_ONNX_STEP_BIND    = 4,
+    SNE_ONNX_STEP_API     = 5,
+    SNE_ONNX_STEP_ENV     = 6,
+    SNE_ONNX_STEP_SESSION = 7
 } SneOnnxLoadStep;
 
 SneStatus      sne_backend_onnx_load_runtime_from(const char *path);
@@ -179,6 +181,40 @@ SneStatus   sne_backend_onnx_resolve_api(void);
  * caller that sees it knows the library was real and only the versioned
  * table was refused.
  */
+
+/*
+ * Stage 6.9 - the environment and the session.
+ *
+ * The table is a struct of function pointers, so holding it is not the same
+ * as using it. This stage makes the first two real calls through it:
+ * CreateEnv builds the OrtEnv that owns the logging state, and
+ * CreateSessionFromArray builds an OrtSession from model bytes.
+ *
+ * CreateSessionFromArray is chosen over CreateSession on purpose. The path
+ * form takes ORTCHAR_T, which is wchar_t on Windows and char elsewhere, so
+ * one source file cannot pass a plain char path to it without a platform
+ * branch and a locale dependent conversion. The array form takes bytes and
+ * a length, which is the same call on every platform, so the engine reads
+ * the model itself with stdio and hands the bytes over. That read is also
+ * the place where the size is checked before anything is allocated.
+ *
+ * Both calls are explicit and neither runs on the load path. A caller that
+ * only wants the version string still pays nothing for a session, and the
+ * test suite can drive the failure of each step on its own.
+ *
+ * The order of release is fixed and it is not cosmetic: ReleaseSession and
+ * ReleaseEnv are function pointers that live inside onnxruntime.dll, so they
+ * must run before the handle is closed. sne_backend_onnx_unload_runtime
+ * releases the session, then the environment, then unbinds the seam, then
+ * closes the library, in that order.
+ */
+
+int       sne_backend_onnx_env_ready(void);
+int       sne_backend_onnx_session_ready(void);
+SneStatus sne_backend_onnx_create_env(void);
+SneStatus sne_backend_onnx_create_session(const char *model_path);
+void      sne_backend_onnx_release_session(void);
+void      sne_backend_onnx_release_env(void);
 
 #ifdef __cplusplus
 }

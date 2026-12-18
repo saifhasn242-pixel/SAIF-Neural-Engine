@@ -232,6 +232,63 @@ int main(void)
     sne_backend_onnx_unload_runtime();
     check(sne_backend_onnx_api_table() == NULL, "api: unload leaves no table");
 
+    check(sne_backend_onnx_env_ready() == 0, "env: nothing is created at start");
+    check(sne_backend_onnx_session_ready() == 0, "session: nothing is created at start");
+    check(strcmp(sne_backend_onnx_step_name(SNE_ONNX_STEP_ENV), "env") == 0, "step: names env");
+    check(strcmp(sne_backend_onnx_step_name(SNE_ONNX_STEP_SESSION), "session") == 0, "step: names session");
+    check((int)SNE_ONNX_STEP_ENV == 6, "step: the env step follows api");
+    check((int)SNE_ONNX_STEP_SESSION == 7, "step: the session step follows env");
+
+    check(sne_backend_onnx_create_env() == SNE_ERR_INVALID_ARG, "env: create refuses without a table");
+    check(sne_backend_onnx_env_ready() == 0, "env: a refused create leaves nothing");
+    check(sne_backend_onnx_create_session(NULL) == SNE_ERR_NULL_PTR, "session: rejects a NULL path");
+    check(sne_backend_onnx_create_session("") == SNE_ERR_INVALID_ARG, "session: rejects an empty path");
+    check(sne_backend_onnx_create_session("sne_no_such_model_9f3a.onnx") == SNE_ERR_INVALID_ARG,
+          "session: refuses without an env");
+    check(sne_backend_onnx_session_ready() == 0, "session: a refused create leaves nothing");
+
+    sne_backend_onnx_release_session();
+    sne_backend_onnx_release_env();
+    check(sne_backend_onnx_env_ready() == 0 && sne_backend_onnx_session_ready() == 0,
+          "release: releasing nothing is safe");
+
+    sne_backend_onnx_unload_runtime();
+    check(sne_backend_onnx_env_ready() == 0 && sne_backend_onnx_session_ready() == 0,
+          "unload: clears the env and the session");
+
+#if SNE_ONNX_HEADER_AVAILABLE
+    {
+        SneStatus env_status;
+
+        status = sne_backend_onnx_load_runtime();
+        env_status = sne_backend_onnx_create_env();
+        check((status == SNE_OK) == (env_status == SNE_OK),
+              "env: the env exists exactly when the runtime loaded");
+        check(sne_backend_onnx_env_ready() == ((env_status == SNE_OK) ? 1 : 0),
+              "env: the ready flag matches the create status");
+        if (env_status == SNE_OK) {
+            check(sne_backend_onnx_create_session("sne_no_such_model_9f3a.onnx") == SNE_ERR_FILE_IO,
+                  "session: reports a missing model file");
+        } else {
+            check(sne_backend_onnx_create_session("sne_no_such_model_9f3a.onnx") == SNE_ERR_INVALID_ARG,
+                  "session: reports a missing model file");
+        }
+        check(sne_backend_onnx_session_ready() == 0, "session: a missing model leaves no session");
+        sne_backend_onnx_unload_runtime();
+        check(sne_backend_onnx_env_ready() == 0 && sne_backend_onnx_session_ready() == 0,
+              "unload: releases the env and the session");
+    }
+#else
+    check(sne_backend_onnx_create_env() == SNE_ERR_INVALID_ARG, "env: create refuses without the header");
+    check(sne_backend_onnx_env_ready() == 0, "env: the ready flag stays clear without the header");
+    check(sne_backend_onnx_create_session("sne_no_such_model_9f3a.onnx") == SNE_ERR_INVALID_ARG,
+          "session: refuses without the header");
+    check(sne_backend_onnx_session_ready() == 0, "session: the ready flag stays clear without the header");
+    sne_backend_onnx_unload_runtime();
+    check(sne_backend_onnx_env_ready() == 0 && sne_backend_onnx_session_ready() == 0,
+          "unload: releases nothing without the header");
+#endif
+
     printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }
