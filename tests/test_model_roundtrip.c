@@ -107,8 +107,8 @@ static void test_train_and_save(void)
 
     check(sne_roundtrip_train_and_save(&config, k_temp_path, &trained, &size) == SNE_OK,
           "save: the default run trains and saves");
-    check(size == SNE_ROUNDTRIP_EXPECTED_SIZE && size == 144U,
-          "save: the file is one hundred and forty four bytes");
+    check(size == SNE_ROUNDTRIP_EXPECTED_SIZE && size == 176U,
+          "save: the file is one hundred and seventy six bytes");
     check(file_exists(k_temp_path), "save: the file exists on disk");
     check(trained.correct == SNE_XOR_SAMPLE_COUNT,
           "save: all four samples are classified correctly");
@@ -293,7 +293,7 @@ static void test_corrupt_file(void)
     loaded.num_layers = 0U;
     loaded.layers = NULL;
     check(sne_roundtrip_corrupt_file(k_temp_path, 24U, &loaded) != SNE_OK,
-          "corrupt file: a flipped weight byte is rejected");
+          "corrupt file: a flipped layer byte is rejected");
     check(loaded.num_layers == 0U && loaded.layers == NULL,
           "corrupt file: the rejected load leaves the network zeroed");
     sne_network_destroy(&loaded);
