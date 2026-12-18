@@ -275,6 +275,26 @@ SneStatus sne_backend_onnx_run(const float *input, size_t input_length,
                                float *output, size_t output_capacity,
                                size_t *out_length);
 
+/*
+ * Stage 6.12 - the table.
+ *
+ * Stage 6.11 proved the call; this stage makes it reachable. The free
+ * function is wrapped in a SneAdapterOps table so the generic runner can
+ * use it without knowing that ONNX exists.
+ *
+ * context_size is zero on purpose. The environment and the session are file
+ * scope state in backend_onnx.c, not per adapter state, so the table asks
+ * for no context and receives NULL. That also means one session at a time:
+ * load refuses while a session is ready instead of letting create_session
+ * return its idempotent SNE_OK and silently reuse a graph that belongs to
+ * another model.
+ *
+ * sne_backend_onnx_ops returns the table only in a build that saw the
+ * header, and sne_backend_onnx_register forwards it to the registry. The
+ * default build keeps returning NULL and SNE_ERR_INVALID_ARG, so the
+ * registry stays empty exactly as it did in Stage 6.11.
+ */
+
 #ifdef __cplusplus
 }
 #endif

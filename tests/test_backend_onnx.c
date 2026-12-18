@@ -61,18 +61,52 @@ int main(void)
     printf("=== Running ONNX Seam Unit Tests ===\n");
 
     check(sne_backend_onnx_compiled() == 0, "onnx: the default build has no onnxruntime");
+#if SNE_ONNX_HEADER_AVAILABLE
+    check(sne_backend_onnx_ops() != NULL, "onnx: the header build exposes a table");
+#else
     check(sne_backend_onnx_ops() == NULL, "onnx: the default build exposes no table");
+#endif
 
+    /*
+     * Stage 6.12 - the table on the registry.
+     *
+     * The eleven checks below run in both builds and only their expectation
+     * changes: the header build registers a real table, the default build
+     * refuses and stores nothing. The count stays eleven either way, so the
+     * total does not depend on which machine runs the suite.
+     */
     sne_adapter_reset_registry();
+#if SNE_ONNX_HEADER_AVAILABLE
+    check(sne_backend_onnx_ops()->load != NULL && sne_backend_onnx_ops()->run != NULL &&
+          sne_backend_onnx_ops()->unload != NULL,
+          "onnx: the table has the three required calls");
+    check(sne_backend_onnx_ops()->context_size == 0u, "onnx: the table asks for no context");
+    check(sne_backend_onnx_ops()->backend_name != NULL &&
+          strcmp(sne_backend_onnx_ops()->backend_name(NULL), "onnxruntime") == 0,
+          "onnx: the table names the backend");
+    check(sne_adapter_lookup(SNE_BACKEND_ONNXRUNTIME) == NULL, "onnx: the registry starts empty");
+    check(sne_backend_onnx_register() == SNE_OK, "onnx: registering with the header succeeds");
+    check(sne_adapter_lookup(SNE_BACKEND_ONNXRUNTIME) != NULL, "onnx: the registration is visible");
+    check(sne_backend_onnx_register() == SNE_OK, "onnx: a second registration is accepted");
+    check(sne_adapter_lookup(SNE_BACKEND_ONNXRUNTIME) != NULL, "onnx: the second registration keeps the table");
+    check(sne_adapter_create(SNE_BACKEND_ONNXRUNTIME, &adapter) == SNE_OK, "create: builds the onnx adapter");
+    check(adapter != NULL, "create: the onnx adapter is not NULL");
+    sne_adapter_destroy(adapter);
+    adapter = NULL;
+    check(sne_adapter_create(SNE_BACKEND_ONNXRUNTIME, NULL) == SNE_ERR_NULL_PTR, "create: rejects a NULL out pointer");
+#else
     check(sne_adapter_lookup(SNE_BACKEND_ONNXRUNTIME) == NULL, "onnx: the registry starts empty");
     check(sne_backend_onnx_register() == SNE_ERR_INVALID_ARG, "onnx: registering without the library is refused");
     check(sne_adapter_lookup(SNE_BACKEND_ONNXRUNTIME) == NULL, "onnx: a refused registration stores nothing");
     check(sne_backend_onnx_register() == SNE_ERR_INVALID_ARG, "onnx: the refusal is stable");
     check(sne_adapter_lookup(SNE_BACKEND_ONNXRUNTIME) == NULL, "onnx: the second refusal stores nothing either");
-
     check(sne_adapter_create(SNE_BACKEND_ONNXRUNTIME, &adapter) == SNE_ERR_INVALID_ARG, "create: rejects the unregistered onnx backend");
     check(adapter == NULL, "create: leaves the out pointer NULL");
     check(sne_adapter_create(SNE_BACKEND_ONNXRUNTIME, NULL) == SNE_ERR_NULL_PTR, "create: rejects a NULL out pointer");
+    check(sne_adapter_lookup(SNE_BACKEND_ONNXRUNTIME) == NULL, "onnx: the registry is still empty");
+    check(sne_backend_onnx_register() == SNE_ERR_INVALID_ARG, "onnx: the refusal survives a second reset");
+    check(sne_adapter_lookup(SNE_BACKEND_ONNXRUNTIME) == NULL, "onnx: nothing was stored by the second refusal");
+#endif
 
     name = sne_adapter_backend_name(SNE_BACKEND_ONNXRUNTIME);
     check(name != NULL, "names: the onnx kind is named without a backend");
@@ -80,20 +114,34 @@ int main(void)
 
     check(sne_backend_native_register() == SNE_OK, "native: registers alongside");
     check(sne_adapter_lookup(SNE_BACKEND_NATIVE) != NULL, "native: is visible");
+#if SNE_ONNX_HEADER_AVAILABLE
+    check(sne_adapter_lookup(SNE_BACKEND_ONNXRUNTIME) != NULL, "native: does not remove the onnx table");
+#else
     check(sne_adapter_lookup(SNE_BACKEND_ONNXRUNTIME) == NULL, "native: does not make onnx visible");
+#endif
     check(sne_adapter_create(SNE_BACKEND_NATIVE, &adapter) == SNE_OK, "native: still builds an adapter");
     check(adapter != NULL, "native: the adapter is not NULL");
-    check(sne_adapter_create(SNE_BACKEND_ONNXRUNTIME, &adapter) == SNE_ERR_INVALID_ARG, "onnx: still refused while native is present");
-
     sne_adapter_destroy(adapter);
     adapter = NULL;
+#if SNE_ONNX_HEADER_AVAILABLE
+    check(sne_adapter_create(SNE_BACKEND_ONNXRUNTIME, &adapter) == SNE_OK, "onnx: still builds while native is present");
+    sne_adapter_destroy(adapter);
+    adapter = NULL;
+#else
+    check(sne_adapter_create(SNE_BACKEND_ONNXRUNTIME, &adapter) == SNE_ERR_INVALID_ARG, "onnx: still refused while native is present");
+#endif
+
     check(sne_adapter_create(SNE_BACKEND_NATIVE, &adapter) == SNE_OK, "native: rebuilds after destroy");
     sne_adapter_destroy(adapter);
     adapter = NULL;
 
     sne_adapter_reset_registry();
     check(sne_adapter_lookup(SNE_BACKEND_NATIVE) == NULL, "reset: clears the native backend too");
+#if SNE_ONNX_HEADER_AVAILABLE
+    check(sne_backend_onnx_register() == SNE_OK, "onnx: registers again on an empty registry");
+#else
     check(sne_backend_onnx_register() == SNE_ERR_INVALID_ARG, "onnx: still refused on an empty registry");
+#endif
 
     check(SNE_ADAPTER_ABI_VERSION == 1u, "abi: the adapter version is one");
     check(SNE_BACKEND_ONNXRUNTIME == 2, "kind: onnxruntime is two");
@@ -483,6 +531,85 @@ int main(void)
         sne_backend_onnx_unload_runtime();
         check(sne_backend_onnx_env_ready() == 0 && sne_backend_onnx_session_ready() == 0,
               "unload: releases the env and the session");
+#endif
+    }
+
+    /*
+     * Stage 6.12 - the table end to end.
+     *
+     * Six refusals run in both builds and every branch below runs exactly
+     * seven more, so this block adds thirteen checks whatever the machine
+     * has. The header branch splits on the load status instead of assuming
+     * the model file is there, because the runtime may be missing even when
+     * the header was visible at build time.
+     */
+    {
+        SneModelInfo info;
+        SneStatus    load_status;
+        float        in_values[2];
+        float        out_values[2];
+
+        in_values[0]  = 3.5f;
+        in_values[1]  = -1.25f;
+        out_values[0] = 0.0f;
+        out_values[1] = 0.0f;
+
+        check(sne_adapter_create(SNE_BACKEND_ONNXRUNTIME, NULL) == SNE_ERR_NULL_PTR,
+              "adapter: create rejects a NULL out pointer");
+        check(sne_adapter_load(NULL, "models/tiny_identity.onnx") == SNE_ERR_NULL_PTR,
+              "adapter: load rejects a NULL adapter");
+        check(sne_adapter_run(NULL, in_values, 2u, out_values, 2u) == SNE_ERR_NULL_PTR,
+              "adapter: run rejects a NULL adapter");
+        check(sne_adapter_info(NULL, &info) == SNE_ERR_NULL_PTR,
+              "adapter: info rejects a NULL adapter");
+        check(sne_adapter_validate_input(NULL, 2u) == SNE_ERR_NULL_PTR,
+              "adapter: validate rejects a NULL adapter");
+        sne_adapter_destroy(NULL);
+        check(1, "adapter: destroy accepts a NULL adapter");
+
+#if SNE_ONNX_HEADER_AVAILABLE
+        check(sne_adapter_create(SNE_BACKEND_ONNXRUNTIME, &adapter) == SNE_OK && adapter != NULL,
+              "adapter: builds from the registered table");
+        check(sne_adapter_info(adapter, &info) == SNE_ERR_INVALID_ARG,
+              "adapter: info refuses before load");
+
+        load_status = sne_adapter_load(adapter, "models/tiny_identity.onnx");
+        if (load_status == SNE_OK) {
+            check(sne_adapter_info(adapter, &info) == SNE_OK && info.input_count == 1u &&
+                  info.output_count == 1u && info.outputs[0].elem_count == 2u &&
+                  strcmp(info.inputs[0].name, "X") == 0 && strcmp(info.outputs[0].name, "Y") == 0,
+                  "adapter: the info matches the graph");
+            check(sne_adapter_run(adapter, in_values, 2u, out_values, 2u) == SNE_OK &&
+                  out_values[0] == 3.5f && out_values[1] == -1.25f,
+                  "adapter: run reaches the graph");
+            check(sne_adapter_run(adapter, in_values, 1u, out_values, 2u) == SNE_ERR_OUT_OF_RANGE,
+                  "adapter: a wrong input length is refused before the table");
+            check(sne_adapter_load(adapter, "models/__absent__.onnx") == SNE_ERR_FILE_IO,
+                  "adapter: a second load reports a missing model");
+        } else {
+            check(load_status == SNE_ERR_INVALID_ARG || load_status == SNE_ERR_FILE_IO,
+                  "adapter: the load reports a defined status");
+            check(sne_adapter_run(adapter, in_values, 2u, out_values, 2u) == SNE_ERR_INVALID_ARG,
+                  "adapter: run refuses before load");
+            check(sne_adapter_run(adapter, in_values, 1u, out_values, 2u) == SNE_ERR_INVALID_ARG,
+                  "adapter: a wrong input length is refused before load");
+            check(sne_backend_onnx_session_ready() == 0, "adapter: no session is left behind");
+        }
+
+        sne_adapter_destroy(adapter);
+        adapter = NULL;
+        check(sne_backend_onnx_session_ready() == 0, "adapter: destroy releases the session");
+        sne_backend_onnx_unload_runtime();
+#else
+        check(sne_backend_onnx_ops() == NULL, "adapter: there is no table without the header");
+        check(sne_adapter_lookup(SNE_BACKEND_ONNXRUNTIME) == NULL,
+              "adapter: the registry stays empty without the header");
+        check(sne_adapter_create(SNE_BACKEND_ONNXRUNTIME, &adapter) == SNE_ERR_INVALID_ARG,
+              "adapter: create refuses without the header");
+        check(adapter == NULL, "adapter: create leaves the out pointer NULL");
+        check(sne_backend_onnx_session_ready() == 0, "adapter: no session exists without the header");
+        check(sne_backend_onnx_env_ready() == 0, "adapter: no env exists without the header");
+        check(sne_adapter_dtype_size(SNE_DTYPE_F32) == 4u, "adapter: the float width is four");
 #endif
     }
 

@@ -46,14 +46,45 @@ int sne_backend_onnx_compiled(void)
     return 0;
 }
 
+/*
+ * Stage 6.12 - the table.
+ *
+ * The four calls below are declared here and defined at the end of the
+ * file, after the free functions they wrap. The table itself has to sit
+ * above sne_backend_onnx_ops because that function returns its address.
+ */
+#if SNE_ONNX_HEADER_AVAILABLE
+static SneStatus onnx_ops_load(void *self, const char *path, SneModelInfo *out_info);
+static SneStatus onnx_ops_run(void *self, const float *input, size_t input_len,
+                              float *output, size_t output_len);
+static void      onnx_ops_unload(void *self);
+static const char *onnx_ops_name(const void *self);
+
+static const SneAdapterOps g_onnx_ops = {
+    0u,
+    onnx_ops_load,
+    onnx_ops_run,
+    onnx_ops_unload,
+    onnx_ops_name
+};
+#endif
+
 const SneAdapterOps *sne_backend_onnx_ops(void)
 {
+#if SNE_ONNX_HEADER_AVAILABLE
+    return &g_onnx_ops;
+#else
     return NULL;
+#endif
 }
 
 SneStatus sne_backend_onnx_register(void)
 {
+#if SNE_ONNX_HEADER_AVAILABLE
+    return sne_adapter_register(SNE_BACKEND_ONNXRUNTIME, &g_onnx_ops);
+#else
     return SNE_ERR_INVALID_ARG;
+#endif
 }
 
 int sne_backend_onnx_bound(void)
@@ -1071,3 +1102,190 @@ SneStatus sne_backend_onnx_run(const float *input, size_t input_length,
     return SNE_ERR_INVALID_ARG;
 #endif
 }
+
+/*
+ * Stage 6.12 - the table, continued.
+ *
+ * The four calls below are the only place where the generic adapter meets
+ * the ONNX specific code. Everything above stays reachable on its own, so
+ * the Stage 6.11 tests still drive the free function directly and this
+ * stage adds a second path over the same work.
+ */
+
+#if SNE_ONNX_HEADER_AVAILABLE
+/*
+ * Every rule sne_adapter_check_info enforces is enforced here first. The
+ * adapter runs its own check after load returns, and a failure there would
+ * leave a live session behind a model the adapter refuses to mark loaded,
+ * because sne_adapter_load does not unload on a check failure. Refusing
+ * here means the adapter's check can only ever agree.
+ */
+static SneStatus onnx_fill_spec(int is_input, size_t index, SneTensorSpec *spec)
+{
+    int64_t  dims[SNE_ONNX_MAX_RANK];
+    size_t   rank = 0u;
+    size_t   elements = 0u;
+    size_t   i;
+    size_t   length;
+    char     name[SNE_ONNX_MAX_NAME];
+    SneStatus status;
+
+    if (spec == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    memset(spec, 0, sizeof(*spec));
+
+    status = onnx_tensor_shape(is_input, index, dims, SNE_ONNX_MAX_RANK,
+                               &rank, &elements);
+    if (status != SNE_OK) {
+        return status;
+    }
+    if (rank > (size_t)SNE_ADAPTER_MAX_DIMS) {
+        return SNE_ERR_OVERFLOW;
+    }
+    if (elements > (SIZE_MAX / sizeof(float))) {
+        return SNE_ERR_OVERFLOW;
+    }
+
+    status = (is_input != 0)
+        ? sne_backend_onnx_session_input_name(index, name, sizeof name)
+        : sne_backend_onnx_session_output_name(index, name, sizeof name);
+    if (status != SNE_OK) {
+        return status;
+    }
+
+    length = strlen(name);
+    if (length + 1u > (size_t)SNE_ADAPTER_NAME_MAX) {
+        return SNE_ERR_OVERFLOW;
+    }
+    memcpy(spec->name, name, length + 1u);
+
+    for (i = 0u; i < rank; ++i) {
+        if (dims[i] <= 0) {
+            return SNE_ERR_INVALID_FORMAT;
+        }
+        spec->dims[i] = dims[i];
+    }
+
+    spec->dtype = SNE_DTYPE_F32;
+    spec->rank = (uint32_t)rank;
+    spec->elem_count = elements;
+    spec->byte_size = elements * sizeof(float);
+    return SNE_OK;
+}
+
+static SneStatus onnx_ops_load(void *self, const char *path, SneModelInfo *out_info)
+{
+    size_t    in_count = 0u;
+    size_t    out_count = 0u;
+    size_t    i;
+    SneStatus status;
+
+    (void)self;
+
+    if (path == NULL || out_info == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    memset(out_info, 0, sizeof(*out_info));
+    if (path[0] == '\0') {
+        return SNE_ERR_INVALID_ARG;
+    }
+    if (sne_backend_onnx_session_ready() != 0) {
+        return SNE_ERR_INVALID_ARG;
+    }
+
+    status = sne_backend_onnx_create_env();
+    if (status != SNE_OK) {
+        return status;
+    }
+    status = sne_backend_onnx_create_session(path);
+    if (status != SNE_OK) {
+        return status;
+    }
+
+    status = sne_backend_onnx_session_input_count(&in_count);
+    if (status != SNE_OK) {
+        goto fail;
+    }
+    status = sne_backend_onnx_session_output_count(&out_count);
+    if (status != SNE_OK) {
+        goto fail;
+    }
+    if (in_count == 0u || in_count > (size_t)SNE_ADAPTER_MAX_IO) {
+        status = SNE_ERR_OVERFLOW;
+        goto fail;
+    }
+    if (out_count == 0u || out_count > (size_t)SNE_ADAPTER_MAX_IO) {
+        status = SNE_ERR_OVERFLOW;
+        goto fail;
+    }
+
+    for (i = 0u; i < in_count; ++i) {
+        status = onnx_fill_spec(1, i, &out_info->inputs[i]);
+        if (status != SNE_OK) {
+            goto fail;
+        }
+    }
+    for (i = 0u; i < out_count; ++i) {
+        status = onnx_fill_spec(0, i, &out_info->outputs[i]);
+        if (status != SNE_OK) {
+            goto fail;
+        }
+    }
+
+    out_info->backend = SNE_BACKEND_ONNXRUNTIME;
+    out_info->abi_version = SNE_ADAPTER_ABI_VERSION;
+    out_info->input_count = (uint32_t)in_count;
+    out_info->output_count = (uint32_t)out_count;
+    out_info->parameter_count = 0u;
+    return SNE_OK;
+
+fail:
+    memset(out_info, 0, sizeof(*out_info));
+    sne_backend_onnx_release_session();
+    return status;
+}
+
+/*
+ * The adapter signature has no out length, so the capacity it passes is the
+ * declared element count and the produced count is compared against it. A
+ * graph that returns fewer elements than it declares is refused here rather
+ * than reported as a short run.
+ */
+static SneStatus onnx_ops_run(void *self, const float *input, size_t input_len,
+                              float *output, size_t output_len)
+{
+    size_t    written = 0u;
+    SneStatus status;
+
+    (void)self;
+
+    if (input == NULL || output == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    if (input_len == 0u || output_len == 0u) {
+        return SNE_ERR_INVALID_ARG;
+    }
+
+    status = sne_backend_onnx_run(input, input_len, output, output_len, &written);
+    if (status != SNE_OK) {
+        return status;
+    }
+    if (written != output_len) {
+        return SNE_ERR_INVALID_FORMAT;
+    }
+    return SNE_OK;
+}
+
+static void onnx_ops_unload(void *self)
+{
+    (void)self;
+    sne_backend_onnx_release_session();
+}
+
+static const char *onnx_ops_name(const void *self)
+{
+    (void)self;
+    return "onnxruntime";
+}
+#endif
