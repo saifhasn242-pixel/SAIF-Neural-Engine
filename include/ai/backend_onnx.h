@@ -216,6 +216,36 @@ SneStatus sne_backend_onnx_create_session(const char *model_path);
 void      sne_backend_onnx_release_session(void);
 void      sne_backend_onnx_release_env(void);
 
+/*
+ * Stage 6.10 - the shape of the model.
+ *
+ * Holding a session is not the same as knowing what it wants. This stage
+ * reads the graph through the same table: how many inputs and outputs the
+ * session declares, and what they are called.
+ *
+ * The counts are out parameters and not return values, because zero is a
+ * legitimate count and a return value of zero could not be told apart from
+ * a refusal. Every refusal writes zero first, so a caller that ignores the
+ * status still cannot read a stale number.
+ *
+ * The names are copied into a buffer the caller owns, in the same
+ * (buffer, size) form as sne_backend_onnx_version, and a buffer that is too
+ * short reports SNE_ERR_OVERFLOW and is left empty. The runtime allocates
+ * the name with its own allocator, so it is copied and then released with
+ * allocator->Free and never with free: the two allocators are different and
+ * mixing them corrupts the heap on the first release.
+ *
+ * SessionGetInputName and SessionGetOutputName are the only name calls this
+ * header offers. The Allocated variants do not exist in the vendored header,
+ * so the default allocator is fetched with GetAllocatorWithDefaultOptions
+ * and passed explicitly.
+ */
+
+SneStatus sne_backend_onnx_session_input_count(size_t *out_count);
+SneStatus sne_backend_onnx_session_output_count(size_t *out_count);
+SneStatus sne_backend_onnx_session_input_name(size_t index, char *out_name, size_t out_size);
+SneStatus sne_backend_onnx_session_output_name(size_t index, char *out_name, size_t out_size);
+
 #ifdef __cplusplus
 }
 #endif

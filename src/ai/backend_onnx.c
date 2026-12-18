@@ -526,3 +526,235 @@ void sne_backend_onnx_release_env(void)
     g_env = NULL;
 #endif
 }
+
+/*
+ * Stage 6.10 - the shape of the model.
+ *
+ * The counts and the names are read through the same table the session was
+ * built with, so they sit behind SNE_ONNX_HEADER_AVAILABLE like everything
+ * else below Stage 6.9. The default build answers SNE_ERR_INVALID_ARG and
+ * writes nothing but zero, which is the same answer it gives for the
+ * environment and the session.
+ */
+
+#if SNE_ONNX_HEADER_AVAILABLE
+/*
+ * The name belongs to the runtime allocator, so it is copied into the caller
+ * buffer and only the caller buffer is written. A short buffer reports
+ * SNE_ERR_OVERFLOW and is left empty, exactly like sne_backend_onnx_version,
+ * so a caller can retry with a larger buffer without clearing it first.
+ */
+static SneStatus onnx_copy_name(char *out_name, size_t out_size, const char *name)
+{
+    size_t length;
+
+    length = strlen(name);
+    if (length + 1u > out_size) {
+        return SNE_ERR_OVERFLOW;
+    }
+
+    memcpy(out_name, name, length + 1u);
+    return SNE_OK;
+}
+#endif
+
+SneStatus sne_backend_onnx_session_input_count(size_t *out_count)
+{
+    if (out_count == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    *out_count = 0u;
+
+#if SNE_ONNX_HEADER_AVAILABLE
+    {
+        const OrtApi *api = onnx_api();
+        OrtStatus    *ort_status;
+        size_t        count = 0u;
+
+        if (api == NULL || g_session == NULL) {
+            return SNE_ERR_INVALID_ARG;
+        }
+
+        ort_status = api->SessionGetInputCount(g_session, &count);
+        if (ort_status != NULL) {
+            api->ReleaseStatus(ort_status);
+            return SNE_ERR_INVALID_FORMAT;
+        }
+
+        *out_count = count;
+        return SNE_OK;
+    }
+#else
+    return SNE_ERR_INVALID_ARG;
+#endif
+}
+
+SneStatus sne_backend_onnx_session_output_count(size_t *out_count)
+{
+    if (out_count == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    *out_count = 0u;
+
+#if SNE_ONNX_HEADER_AVAILABLE
+    {
+        const OrtApi *api = onnx_api();
+        OrtStatus    *ort_status;
+        size_t        count = 0u;
+
+        if (api == NULL || g_session == NULL) {
+            return SNE_ERR_INVALID_ARG;
+        }
+
+        ort_status = api->SessionGetOutputCount(g_session, &count);
+        if (ort_status != NULL) {
+            api->ReleaseStatus(ort_status);
+            return SNE_ERR_INVALID_FORMAT;
+        }
+
+        *out_count = count;
+        return SNE_OK;
+    }
+#else
+    return SNE_ERR_INVALID_ARG;
+#endif
+}
+
+SneStatus sne_backend_onnx_session_input_name(size_t index, char *out_name, size_t out_size)
+{
+    if (out_name == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    if (out_size == 0u) {
+        return SNE_ERR_INVALID_ARG;
+    }
+    out_name[0] = '\0';
+
+#if SNE_ONNX_HEADER_AVAILABLE
+    {
+        const OrtApi *api = onnx_api();
+        OrtAllocator *allocator = NULL;
+        OrtStatus    *ort_status;
+        char         *name = NULL;
+        size_t        count = 0u;
+        SneStatus     status;
+
+        if (api == NULL || g_session == NULL) {
+            return SNE_ERR_INVALID_ARG;
+        }
+
+        status = sne_backend_onnx_session_input_count(&count);
+        if (status != SNE_OK) {
+            return status;
+        }
+        if (index >= count) {
+            return SNE_ERR_INVALID_ARG;
+        }
+
+        ort_status = api->GetAllocatorWithDefaultOptions(&allocator);
+        if (ort_status != NULL) {
+            api->ReleaseStatus(ort_status);
+            return SNE_ERR_INVALID_FORMAT;
+        }
+        if (allocator == NULL) {
+            return SNE_ERR_INVALID_FORMAT;
+        }
+
+        /*
+         * SessionGetInputName is the only name call in the vendored header
+         * and it is marked deprecated there. The warning is silenced for
+         * this one call and not for the whole translation unit.
+         */
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+        ort_status = api->SessionGetInputName(g_session, index, allocator, &name);
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+        if (ort_status != NULL) {
+            api->ReleaseStatus(ort_status);
+            return SNE_ERR_INVALID_FORMAT;
+        }
+        if (name == NULL) {
+            return SNE_ERR_INVALID_FORMAT;
+        }
+
+        status = onnx_copy_name(out_name, out_size, name);
+        allocator->Free(allocator, name);
+        return status;
+    }
+#else
+    (void)index;
+    return SNE_ERR_INVALID_ARG;
+#endif
+}
+
+SneStatus sne_backend_onnx_session_output_name(size_t index, char *out_name, size_t out_size)
+{
+    if (out_name == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    if (out_size == 0u) {
+        return SNE_ERR_INVALID_ARG;
+    }
+    out_name[0] = '\0';
+
+#if SNE_ONNX_HEADER_AVAILABLE
+    {
+        const OrtApi *api = onnx_api();
+        OrtAllocator *allocator = NULL;
+        OrtStatus    *ort_status;
+        char         *name = NULL;
+        size_t        count = 0u;
+        SneStatus     status;
+
+        if (api == NULL || g_session == NULL) {
+            return SNE_ERR_INVALID_ARG;
+        }
+
+        status = sne_backend_onnx_session_output_count(&count);
+        if (status != SNE_OK) {
+            return status;
+        }
+        if (index >= count) {
+            return SNE_ERR_INVALID_ARG;
+        }
+
+        ort_status = api->GetAllocatorWithDefaultOptions(&allocator);
+        if (ort_status != NULL) {
+            api->ReleaseStatus(ort_status);
+            return SNE_ERR_INVALID_FORMAT;
+        }
+        if (allocator == NULL) {
+            return SNE_ERR_INVALID_FORMAT;
+        }
+
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+        ort_status = api->SessionGetOutputName(g_session, index, allocator, &name);
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+        if (ort_status != NULL) {
+            api->ReleaseStatus(ort_status);
+            return SNE_ERR_INVALID_FORMAT;
+        }
+        if (name == NULL) {
+            return SNE_ERR_INVALID_FORMAT;
+        }
+
+        status = onnx_copy_name(out_name, out_size, name);
+        allocator->Free(allocator, name);
+        return status;
+    }
+#else
+    (void)index;
+    return SNE_ERR_INVALID_ARG;
+#endif
+}

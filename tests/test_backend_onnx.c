@@ -289,6 +289,125 @@ int main(void)
           "unload: releases nothing without the header");
 #endif
 
+    /*
+     * Stage 6.10 - the shape of the model.
+     *
+     * The refusals come first, so they are covered on every machine. The
+     * model block after them is symmetric: every branch runs exactly nine
+     * checks, so the total is the same whether the model file is present,
+     * absent, or the runtime never loaded at all.
+     */
+    {
+        size_t count = 123u;
+
+        check(sne_backend_onnx_session_input_count(NULL) == SNE_ERR_NULL_PTR,
+              "count: rejects a NULL out pointer");
+        check(sne_backend_onnx_session_output_count(NULL) == SNE_ERR_NULL_PTR,
+              "count: the output count rejects a NULL out pointer");
+        check(sne_backend_onnx_session_input_count(&count) == SNE_ERR_INVALID_ARG,
+              "count: refuses without a session");
+        check(count == 0u, "count: leaves the out zero on refusal");
+        check(sne_backend_onnx_session_output_count(&count) == SNE_ERR_INVALID_ARG,
+              "count: the output count refuses without a session");
+
+        check(sne_backend_onnx_session_input_name(0u, NULL, sizeof buffer) == SNE_ERR_NULL_PTR,
+              "names: rejects a NULL buffer");
+        check(sne_backend_onnx_session_input_name(0u, buffer, 0u) == SNE_ERR_INVALID_ARG,
+              "names: rejects a zero size");
+        check(sne_backend_onnx_session_input_name(0u, buffer, sizeof buffer) == SNE_ERR_INVALID_ARG,
+              "names: refuses without a session");
+        check(buffer[0] == '\0', "names: leaves the buffer empty on refusal");
+        check(sne_backend_onnx_session_output_name(0u, NULL, sizeof buffer) == SNE_ERR_NULL_PTR,
+              "names: the output name rejects a NULL buffer");
+        check(sne_backend_onnx_session_output_name(0u, buffer, sizeof buffer) == SNE_ERR_INVALID_ARG,
+              "names: the output name refuses without a session");
+
+#if SNE_ONNX_HEADER_AVAILABLE
+        {
+            SneStatus env_status;
+            SneStatus session_status;
+
+            status = sne_backend_onnx_load_runtime();
+            env_status = sne_backend_onnx_create_env();
+
+            if (env_status == SNE_OK) {
+                check(sne_backend_onnx_create_session("models/__absent__.onnx") == SNE_ERR_FILE_IO,
+                      "session: a missing model reports file io only");
+                session_status = sne_backend_onnx_create_session("models/tiny_identity.onnx");
+                if (session_status == SNE_OK) {
+                    size_t in_count = 0u;
+                    size_t out_count = 0u;
+                    char   tiny[1];
+
+                    check(sne_backend_onnx_session_input_count(&in_count) == SNE_OK && in_count == 1u,
+                          "count: the input count is one with the model");
+                    check(sne_backend_onnx_session_output_count(&out_count) == SNE_OK && out_count == 1u,
+                          "count: the output count is one with the model");
+                    check(sne_backend_onnx_session_input_name(0u, buffer, sizeof buffer) == SNE_OK &&
+                          strcmp(buffer, "X") == 0,
+                          "names: the input name is X");
+                    check(sne_backend_onnx_session_output_name(0u, buffer, sizeof buffer) == SNE_OK &&
+                          strcmp(buffer, "Y") == 0,
+                          "names: the output name is Y");
+                    tiny[0] = 'x';
+                    check(sne_backend_onnx_session_input_name(0u, tiny, sizeof tiny) == SNE_ERR_OVERFLOW,
+                          "names: a short buffer reports overflow");
+                    check(tiny[0] == '\0', "names: the buffer stays empty on overflow");
+                    check(sne_backend_onnx_session_input_name(1u, buffer, sizeof buffer) == SNE_ERR_INVALID_ARG,
+                          "names: an out of range index is refused");
+                } else {
+                    check(session_status == SNE_ERR_FILE_IO, "session: the model file is absent");
+                    check(sne_backend_onnx_session_ready() == 0, "session: no session is left behind");
+                    check(sne_backend_onnx_session_input_count(&count) == SNE_ERR_INVALID_ARG,
+                          "count: the input count refuses without a session");
+                    check(sne_backend_onnx_session_output_count(&count) == SNE_ERR_INVALID_ARG,
+                          "count: the output count refuses without a session");
+                    check(sne_backend_onnx_session_input_name(0u, buffer, sizeof buffer) == SNE_ERR_INVALID_ARG,
+                          "names: the input name refuses without a session");
+                    check(sne_backend_onnx_session_output_name(0u, buffer, sizeof buffer) == SNE_ERR_INVALID_ARG,
+                          "names: the output name refuses without a session");
+                    check(buffer[0] == '\0', "names: the buffer stays empty without a session");
+                }
+            } else {
+                check(sne_backend_onnx_env_ready() == 0, "env: the runtime did not load so no env exists");
+                check(sne_backend_onnx_create_session("models/__absent__.onnx") == SNE_ERR_INVALID_ARG,
+                      "session: create refuses without an env");
+                check(sne_backend_onnx_session_ready() == 0, "session: no session is left behind");
+                check(sne_backend_onnx_session_input_count(&count) == SNE_ERR_INVALID_ARG,
+                      "count: the input count refuses without a session");
+                check(sne_backend_onnx_session_output_count(&count) == SNE_ERR_INVALID_ARG,
+                      "count: the output count refuses without a session");
+                check(sne_backend_onnx_session_input_name(0u, buffer, sizeof buffer) == SNE_ERR_INVALID_ARG,
+                      "names: the input name refuses without a session");
+                check(sne_backend_onnx_session_output_name(0u, buffer, sizeof buffer) == SNE_ERR_INVALID_ARG,
+                      "names: the output name refuses without a session");
+                check(buffer[0] == '\0', "names: the buffer stays empty without a session");
+            }
+
+            sne_backend_onnx_unload_runtime();
+            check(sne_backend_onnx_env_ready() == 0 && sne_backend_onnx_session_ready() == 0,
+                  "unload: releases the env and the session");
+        }
+#else
+        check(sne_backend_onnx_env_ready() == 0, "env: the runtime did not load so no env exists");
+        check(sne_backend_onnx_create_session("models/__absent__.onnx") == SNE_ERR_INVALID_ARG,
+              "session: create refuses without an env");
+        check(sne_backend_onnx_session_ready() == 0, "session: no session is left behind");
+        check(sne_backend_onnx_session_input_count(&count) == SNE_ERR_INVALID_ARG,
+              "count: the input count refuses without a session");
+        check(sne_backend_onnx_session_output_count(&count) == SNE_ERR_INVALID_ARG,
+              "count: the output count refuses without a session");
+        check(sne_backend_onnx_session_input_name(0u, buffer, sizeof buffer) == SNE_ERR_INVALID_ARG,
+              "names: the input name refuses without a session");
+        check(sne_backend_onnx_session_output_name(0u, buffer, sizeof buffer) == SNE_ERR_INVALID_ARG,
+              "names: the output name refuses without a session");
+        check(buffer[0] == '\0', "names: the buffer stays empty without a session");
+        sne_backend_onnx_unload_runtime();
+        check(sne_backend_onnx_env_ready() == 0 && sne_backend_onnx_session_ready() == 0,
+              "unload: releases the env and the session");
+#endif
+    }
+
     printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }
