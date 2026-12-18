@@ -5,7 +5,7 @@
 #include "platform/sne_dynlib.h"
 
 #if defined(SNE_WITH_ONNX)
-#error "SNE_WITH_ONNX is defined but the ONNX Runtime body lands in Stage 6.6"
+#error "SNE_WITH_ONNX is defined but the ONNX Runtime body lands in Stage 6.7"
 #endif
 
 /*
@@ -17,9 +17,10 @@ typedef union SneEntryCast {
     const SneOnnxApiBase *(SNE_ONNX_CALL *entry)(void);
 } SneEntryCast;
 
-static const SneOnnxApiBase *g_api_base = NULL;
-static void                  *g_library  = NULL;
-static int                    g_loaded   = 0;
+static const SneOnnxApiBase *g_api_base  = NULL;
+static void                  *g_library   = NULL;
+static int                    g_loaded    = 0;
+static SneOnnxLoadStep        g_last_step = SNE_ONNX_STEP_NONE;
 
 int sne_backend_onnx_compiled(void)
 {
@@ -90,12 +91,37 @@ SneStatus sne_backend_onnx_version(char *out_version, size_t out_size)
     return SNE_OK;
 }
 
+SneOnnxLoadStep sne_backend_onnx_last_step(void)
+{
+    return g_last_step;
+}
+
+const char *sne_backend_onnx_step_name(SneOnnxLoadStep step)
+{
+    switch (step) {
+    case SNE_ONNX_STEP_NONE:
+        return "none";
+    case SNE_ONNX_STEP_OPEN:
+        return "open";
+    case SNE_ONNX_STEP_SYMBOL:
+        return "symbol";
+    case SNE_ONNX_STEP_ENTRY:
+        return "entry";
+    case SNE_ONNX_STEP_BIND:
+        return "bind";
+    default:
+        break;
+    }
+
+    return "unknown";
+}
+
 int sne_backend_onnx_runtime_loaded(void)
 {
     return g_loaded;
 }
 
-SneStatus sne_backend_onnx_load_runtime(void)
+SneStatus sne_backend_onnx_load_runtime_from(const char *path)
 {
     SneEntryCast           cast;
     void                  *handle = NULL;
@@ -103,17 +129,24 @@ SneStatus sne_backend_onnx_load_runtime(void)
     const SneOnnxApiBase  *api_base;
     SneStatus              status;
 
+    g_last_step = SNE_ONNX_STEP_NONE;
+
+    if (path == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
     if (g_loaded != 0) {
         return SNE_OK;
     }
 
-    status = sne_dynlib_open(SNE_ONNX_LIBRARY_NAME, &handle);
+    status = sne_dynlib_open(path, &handle);
     if (status != SNE_OK) {
+        g_last_step = SNE_ONNX_STEP_OPEN;
         return status;
     }
 
     status = sne_dynlib_symbol(handle, SNE_ONNX_ENTRY_POINT, &symbol);
     if (status != SNE_OK) {
+        g_last_step = SNE_ONNX_STEP_SYMBOL;
         sne_dynlib_close(handle);
         return status;
     }
@@ -121,12 +154,14 @@ SneStatus sne_backend_onnx_load_runtime(void)
     cast.object = symbol;
     api_base = cast.entry();
     if (api_base == NULL) {
+        g_last_step = SNE_ONNX_STEP_ENTRY;
         sne_dynlib_close(handle);
         return SNE_ERR_INVALID_FORMAT;
     }
 
     status = sne_backend_onnx_bind(api_base);
     if (status != SNE_OK) {
+        g_last_step = SNE_ONNX_STEP_BIND;
         sne_dynlib_close(handle);
         return status;
     }
@@ -134,6 +169,11 @@ SneStatus sne_backend_onnx_load_runtime(void)
     g_library = handle;
     g_loaded = 1;
     return SNE_OK;
+}
+
+SneStatus sne_backend_onnx_load_runtime(void)
+{
+    return sne_backend_onnx_load_runtime_from(SNE_ONNX_LIBRARY_NAME);
 }
 
 void sne_backend_onnx_unload_runtime(void)
@@ -146,4 +186,5 @@ void sne_backend_onnx_unload_runtime(void)
     }
 
     g_loaded = 0;
+    g_last_step = SNE_ONNX_STEP_NONE;
 }

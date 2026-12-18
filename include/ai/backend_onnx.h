@@ -24,7 +24,7 @@ extern "C" {
  * library is absent, and the registry is left untouched, so a caller can
  * probe for the backend without special casing the build.
  *
- * Defining SNE_WITH_ONNX before Stage 6.5 lands is a hard error on purpose:
+ * Defining SNE_WITH_ONNX before Stage 6.7 lands is a hard error on purpose:
  * a silent no-op would look like support that does not exist.
  */
 
@@ -42,11 +42,11 @@ const SneAdapterOps *sne_backend_onnx_ops(void);
  * time and resolves OrtGetApiBase, which returns a pointer to OrtApiBase.
  * That structure is two function pointers and it has been stable since the
  * first release, so it is the only part of the ONNX ABI this header spells
- * out. The large OrtApi table stays behind the header that Stage 6.6 will
+ * out. The large OrtApi table stays behind the header that Stage 6.7 will
  * bring in.
  *
  * get_api is not called yet. It is declared so that the layout matches and
- * so that Stage 6.6 can ask for a versioned table through it.
+ * so that Stage 6.7 can ask for a versioned table through it.
  */
 
 #if defined(_WIN32) && !defined(_WIN64)
@@ -71,6 +71,39 @@ SneStatus sne_backend_onnx_version(char *out_version, size_t out_size);
 int       sne_backend_onnx_runtime_loaded(void);
 SneStatus sne_backend_onnx_load_runtime(void);
 void      sne_backend_onnx_unload_runtime(void);
+
+/*
+ * Stage 6.6 - the explicit path and the failing step.
+ *
+ * The probe in Stage 6.5 opened onnxruntime.dll by bare name, which the
+ * Windows loader resolves against the application directory, System32 and
+ * PATH in that order. On the build machine that found the inbox copy in
+ * System32, and that copy does not export OrtGetApiBase, so the load failed
+ * at the symbol step with SNE_ERR_INVALID_FORMAT and the caller could not
+ * tell a missing library from a wrong one.
+ *
+ * sne_backend_onnx_load_runtime_from takes the full path, so the engine can
+ * load a vendored copy next to the executable instead of whatever the
+ * loader happens to find first. sne_backend_onnx_load_runtime is now a thin
+ * wrapper that passes SNE_ONNX_LIBRARY_NAME to it.
+ *
+ * sne_backend_onnx_last_step records the step that failed during the last
+ * load attempt, and SNE_ONNX_STEP_NONE means the last attempt did not fail.
+ * It is reset at the start of every attempt and on unload, so it always
+ * describes the most recent call and never a stale one.
+ */
+
+typedef enum SneOnnxLoadStep {
+    SNE_ONNX_STEP_NONE   = 0,
+    SNE_ONNX_STEP_OPEN   = 1,
+    SNE_ONNX_STEP_SYMBOL = 2,
+    SNE_ONNX_STEP_ENTRY  = 3,
+    SNE_ONNX_STEP_BIND   = 4
+} SneOnnxLoadStep;
+
+SneStatus      sne_backend_onnx_load_runtime_from(const char *path);
+SneOnnxLoadStep sne_backend_onnx_last_step(void);
+const char     *sne_backend_onnx_step_name(SneOnnxLoadStep step);
 
 #ifdef __cplusplus
 }

@@ -141,20 +141,44 @@ int main(void)
           "runtime: the load reports a defined status");
     check(sne_backend_onnx_runtime_loaded() == ((status == SNE_OK) ? 1 : 0),
           "runtime: the loaded flag matches the status");
-
-    if (status == SNE_OK) {
-        if (sne_backend_onnx_version(buffer, sizeof buffer) == SNE_OK) {
-            printf("       onnxruntime reports: %s\n", buffer);
-        }
-    } else {
-        printf("       onnxruntime load status: %d\n", (int)status);
-    }
+    check((status == SNE_OK) == (sne_backend_onnx_last_step() == SNE_ONNX_STEP_NONE),
+          "runtime: the step is none exactly when the load succeeded");
+    printf("       onnxruntime load status: %d, step: %s\n",
+           (int)status, sne_backend_onnx_step_name(sne_backend_onnx_last_step()));
 
     sne_backend_onnx_unload_runtime();
     check(sne_backend_onnx_runtime_loaded() == 0 && sne_backend_onnx_bound() == 0,
           "runtime: unload clears the binding and the handle");
+    check(sne_backend_onnx_last_step() == SNE_ONNX_STEP_NONE, "runtime: unload clears the step");
     sne_backend_onnx_unload_runtime();
     check(sne_backend_onnx_runtime_loaded() == 0, "runtime: a second unload is safe");
+
+    check(sne_backend_onnx_last_step() == SNE_ONNX_STEP_NONE, "step: starts at none");
+    check(strcmp(sne_backend_onnx_step_name(SNE_ONNX_STEP_NONE), "none") == 0, "step: names none");
+    check(strcmp(sne_backend_onnx_step_name(SNE_ONNX_STEP_OPEN), "open") == 0, "step: names open");
+    check(strcmp(sne_backend_onnx_step_name(SNE_ONNX_STEP_SYMBOL), "symbol") == 0, "step: names symbol");
+    check(strcmp(sne_backend_onnx_step_name(SNE_ONNX_STEP_ENTRY), "entry") == 0, "step: names entry");
+    check(strcmp(sne_backend_onnx_step_name(SNE_ONNX_STEP_BIND), "bind") == 0, "step: names bind");
+    check(strcmp(sne_backend_onnx_step_name((SneOnnxLoadStep)99), "unknown") == 0, "step: an out of range step is unknown");
+
+    check(sne_backend_onnx_load_runtime_from(NULL) == SNE_ERR_NULL_PTR, "path: rejects a NULL path");
+    check(sne_backend_onnx_last_step() == SNE_ONNX_STEP_NONE, "path: a NULL path records no step");
+    check(sne_backend_onnx_load_runtime_from("") == SNE_ERR_INVALID_ARG, "path: rejects an empty path");
+    check(sne_backend_onnx_last_step() == SNE_ONNX_STEP_OPEN, "path: an empty path fails at open");
+    check(sne_backend_onnx_load_runtime_from("sne_no_such_library_9f3a.dll") == SNE_ERR_FILE_IO, "path: reports a missing library");
+    check(sne_backend_onnx_last_step() == SNE_ONNX_STEP_OPEN, "path: a missing library fails at open");
+    check(sne_backend_onnx_runtime_loaded() == 0, "path: a failed load leaves nothing loaded");
+
+    if (sne_dynlib_supported()) {
+        check(sne_backend_onnx_load_runtime_from("kernel32.dll") == SNE_ERR_INVALID_FORMAT,
+              "path: a library without the entry point fails at symbol");
+        check(sne_backend_onnx_last_step() == SNE_ONNX_STEP_SYMBOL,
+              "path: the symbol failure is recorded");
+        check(sne_backend_onnx_runtime_loaded() == 0,
+              "path: a symbol failure leaves nothing loaded");
+        check(sne_backend_onnx_bound() == 0,
+              "path: a symbol failure leaves the seam unbound");
+    }
 
     printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
