@@ -122,7 +122,6 @@ int main(void)
 {
     SneModelAdapter *adapter = NULL;
     SneModelInfo info;
-    SneStatus status;
     float in2[2];
     float out1[1];
     double expected;
