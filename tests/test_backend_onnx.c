@@ -4,6 +4,7 @@
 #include "ai/backend_native.h"
 #include "ai/backend_onnx.h"
 #include "ai/model_adapter.h"
+#include "platform/sne_dynlib.h"
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -19,10 +20,43 @@ static void check(int condition, const char *label)
     }
 }
 
+static const void *fake_get_api(uint32_t version)
+{
+    (void)version;
+    return NULL;
+}
+
+static const char *fake_version(void)
+{
+    return "1.2.3-fake";
+}
+
+static const char *null_version(void)
+{
+    return NULL;
+}
+
+static const char *long_version(void)
+{
+    return "0123456789abcdef";
+}
+
+static const SneOnnxApiBase g_no_get_api   = { NULL, fake_version };
+static const SneOnnxApiBase g_no_version   = { fake_get_api, NULL };
+static const SneOnnxApiBase g_complete     = { fake_get_api, fake_version };
+static const SneOnnxApiBase g_null_version = { fake_get_api, null_version };
+static const SneOnnxApiBase g_long_version = { fake_get_api, long_version };
+
 int main(void)
 {
     SneModelAdapter *adapter = NULL;
     const char *name;
+    char buffer[64];
+    char small[8];
+    void *handle = NULL;
+    void *symbol = NULL;
+    SneStatus status;
+    static int dummy = 0;
 
     printf("=== Running ONNX Seam Unit Tests ===\n");
 
@@ -63,6 +97,64 @@ int main(void)
 
     check(SNE_ADAPTER_ABI_VERSION == 1u, "abi: the adapter version is one");
     check(SNE_BACKEND_ONNXRUNTIME == 2, "kind: onnxruntime is two");
+
+    check(sne_backend_onnx_bound() == 0, "bind: starts unbound");
+    check(sne_backend_onnx_bind(NULL) == SNE_ERR_NULL_PTR, "bind: rejects a NULL table");
+    check(sne_backend_onnx_bind(&g_no_get_api) == SNE_ERR_INVALID_ARG, "bind: rejects a table with no get_api");
+    check(sne_backend_onnx_bind(&g_no_version) == SNE_ERR_INVALID_ARG, "bind: rejects a table with no get_version_string");
+    check(sne_backend_onnx_bound() == 0, "bind: a rejected table leaves the seam unbound");
+    check(sne_backend_onnx_bind(&g_complete) == SNE_OK, "bind: accepts a complete table");
+    check(sne_backend_onnx_bound() == 1, "bind: reports bound after bind");
+
+    check(sne_backend_onnx_version(NULL, sizeof buffer) == SNE_ERR_NULL_PTR, "version: rejects a NULL buffer");
+    check(sne_backend_onnx_version(buffer, 0u) == SNE_ERR_INVALID_ARG, "version: rejects a zero size");
+    check(sne_backend_onnx_version(buffer, sizeof buffer) == SNE_OK, "version: reads the version string");
+    check(strcmp(buffer, "1.2.3-fake") == 0, "version: copies the version string");
+
+    check(sne_backend_onnx_bind(&g_long_version) == SNE_OK, "bind: accepts the long version table");
+    check(sne_backend_onnx_version(small, sizeof small) == SNE_ERR_OVERFLOW, "version: reports overflow on a short buffer");
+    check(small[0] == '\0', "version: leaves the buffer empty on overflow");
+
+    check(sne_backend_onnx_bind(&g_null_version) == SNE_OK, "bind: accepts the NULL version table");
+    check(sne_backend_onnx_version(buffer, sizeof buffer) == SNE_ERR_INVALID_FORMAT, "version: reports a NULL version string");
+
+    sne_backend_onnx_unbind();
+    check(sne_backend_onnx_bound() == 0, "unbind: clears the binding");
+    check(sne_backend_onnx_version(buffer, sizeof buffer) == SNE_ERR_INVALID_ARG, "version: refuses when unbound");
+
+    check(sne_dynlib_open(NULL, &handle) == SNE_ERR_NULL_PTR, "dynlib: open rejects a NULL name");
+    check(sne_dynlib_open("x.dll", NULL) == SNE_ERR_NULL_PTR, "dynlib: open rejects a NULL out handle");
+    check(sne_dynlib_open("", &handle) == SNE_ERR_INVALID_ARG, "dynlib: open rejects an empty name");
+    check(handle == NULL, "dynlib: a rejected open leaves the handle NULL");
+    check(sne_dynlib_open("sne_no_such_library_9f3a.dll", &handle) != SNE_OK, "dynlib: open reports a missing library");
+    check(handle == NULL, "dynlib: a missing library leaves the handle NULL");
+    check(sne_dynlib_symbol(NULL, "x", &symbol) == SNE_ERR_NULL_PTR, "dynlib: symbol rejects a NULL handle");
+    check(sne_dynlib_symbol((void *)&dummy, NULL, &symbol) == SNE_ERR_NULL_PTR, "dynlib: symbol rejects a NULL name");
+    check(sne_dynlib_symbol((void *)&dummy, "x", NULL) == SNE_ERR_NULL_PTR, "dynlib: symbol rejects a NULL out pointer");
+    sne_dynlib_close(NULL);
+    check(1, "dynlib: close accepts a NULL handle without crashing");
+
+    check(sne_backend_onnx_runtime_loaded() == 0, "runtime: nothing is loaded at start");
+
+    status = sne_backend_onnx_load_runtime();
+    check(status == SNE_OK || status == SNE_ERR_FILE_IO || status == SNE_ERR_INVALID_FORMAT || status == SNE_ERR_INVALID_ARG,
+          "runtime: the load reports a defined status");
+    check(sne_backend_onnx_runtime_loaded() == ((status == SNE_OK) ? 1 : 0),
+          "runtime: the loaded flag matches the status");
+
+    if (status == SNE_OK) {
+        if (sne_backend_onnx_version(buffer, sizeof buffer) == SNE_OK) {
+            printf("       onnxruntime reports: %s\n", buffer);
+        }
+    } else {
+        printf("       onnxruntime load status: %d\n", (int)status);
+    }
+
+    sne_backend_onnx_unload_runtime();
+    check(sne_backend_onnx_runtime_loaded() == 0 && sne_backend_onnx_bound() == 0,
+          "runtime: unload clears the binding and the handle");
+    sne_backend_onnx_unload_runtime();
+    check(sne_backend_onnx_runtime_loaded() == 0, "runtime: a second unload is safe");
 
     printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
