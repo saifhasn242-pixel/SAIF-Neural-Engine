@@ -7,6 +7,45 @@
 #include "ai/model_adapter.h"
 #include "core/sne_core.h"
 
+/*
+ * Stage 6.7 - the header probe.
+ *
+ * Stage 6.5 and Stage 6.6 resolved OrtGetApiBase at run time because the
+ * header was not on the machine. The large OrtApi table cannot be spelled
+ * out by hand: it is a struct of function pointers whose order is part of
+ * the ABI, and one wrong slot corrupts memory at the first call. So the
+ * table has to come from onnxruntime_c_api.h itself.
+ *
+ * This stage makes the build ask for that header instead of assuming it.
+ * SNE_ONNX_HEADER_AVAILABLE is 1 when the compiler can see
+ * <onnxruntime_c_api.h> and 0 otherwise, and SNE_ONNX_API_VERSION is
+ * ORT_API_VERSION from the header, or 0 when there is no header. Nothing
+ * is downloaded and nothing is linked, so the default build keeps the
+ * behaviour it had in Stage 6.6.
+ *
+ * sne_backend_onnx_resolve_api asks the bound OrtApiBase for the versioned
+ * table. Without the header it refuses with SNE_ERR_INVALID_ARG and stores
+ * nothing. With the header it calls get_api(SNE_ONNX_API_VERSION) and keeps
+ * the result in sne_backend_onnx_api_table. The call is not wired into the
+ * load path yet; Stage 6.8 does that once a real library is present.
+ */
+#if defined(__has_include)
+#if __has_include(<onnxruntime_c_api.h>)
+#define SNE_ONNX_HEADER_AVAILABLE 1
+#else
+#define SNE_ONNX_HEADER_AVAILABLE 0
+#endif
+#else
+#define SNE_ONNX_HEADER_AVAILABLE 0
+#endif
+
+#if SNE_ONNX_HEADER_AVAILABLE
+#include <onnxruntime_c_api.h>
+#define SNE_ONNX_API_VERSION ((uint32_t)ORT_API_VERSION)
+#else
+#define SNE_ONNX_API_VERSION ((uint32_t)0)
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -104,6 +143,24 @@ typedef enum SneOnnxLoadStep {
 SneStatus      sne_backend_onnx_load_runtime_from(const char *path);
 SneOnnxLoadStep sne_backend_onnx_last_step(void);
 const char     *sne_backend_onnx_step_name(SneOnnxLoadStep step);
+
+/*
+ * Stage 6.7 - the header probe, continued.
+ *
+ * sne_backend_onnx_header_available returns SNE_ONNX_HEADER_AVAILABLE, so a
+ * caller can ask the build what it saw without reading a macro. The two are
+ * always equal and the test suite checks that they are.
+ *
+ * sne_backend_onnx_api_version returns SNE_ONNX_API_VERSION, which is zero
+ * when there is no header. Zero is not a valid OrtApi version, so a caller
+ * that forgets to check the header gets a refusal from get_api rather than
+ * a table built for the wrong layout.
+ */
+
+int         sne_backend_onnx_header_available(void);
+uint32_t    sne_backend_onnx_api_version(void);
+const void *sne_backend_onnx_api_table(void);
+SneStatus   sne_backend_onnx_resolve_api(void);
 
 #ifdef __cplusplus
 }
