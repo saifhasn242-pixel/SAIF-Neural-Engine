@@ -180,6 +180,21 @@ int main(void)
               "path: a symbol failure leaves the seam unbound");
     }
 
+    check(sne_backend_onnx_header_available() == 0, "header: the default build has no header");
+    check(SNE_ONNX_HEADER_AVAILABLE == sne_backend_onnx_header_available(),
+          "header: the macro matches the function");
+    check(sne_backend_onnx_api_version() == 0u, "header: the api version is zero without the header");
+    check(SNE_ONNX_API_VERSION == sne_backend_onnx_api_version(),
+          "header: the macro version matches the function");
+
+    check(sne_backend_onnx_bind(&g_complete) == SNE_OK, "api: the seam binds before resolve");
+    check(sne_backend_onnx_api_table() == NULL, "api: no table before resolve");
+    check(sne_backend_onnx_resolve_api() == SNE_ERR_INVALID_ARG, "api: resolve refuses without the header");
+    check(sne_backend_onnx_api_table() == NULL, "api: a refused resolve leaves no table");
+    check(sne_backend_onnx_bound() == 1, "api: a refused resolve leaves the seam bound");
+    sne_backend_onnx_unbind();
+    check(sne_backend_onnx_api_table() == NULL, "api: unbind leaves no table");
+
     printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }
