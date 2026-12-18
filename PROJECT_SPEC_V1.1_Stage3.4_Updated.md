@@ -6,18 +6,26 @@
 
 ## Project Status
 
-- Current Gate: Gate 5 — Machine Learning Engine (Next)
-- Current Stage: Gate 4 closed — Stages 4.1 through 4.3 completed and verified
-- Latest Completed Stage: Stage 4.3 — Circuit Verification (structure, truth table, comparison)
+- Current Gate: Gate 6 — Pretrained Model Integration (Next)
+- Current Stage: Gate 5 closed — Stages 5.1 through 5.7 completed and verified
+- Latest Completed Stage: Stage 5.7 — Model Round Trip (Gate 5 exit review)
 - Gate 3 Status: Completed
 - Gate 4 Status: Completed
+- Gate 5 Status: Completed
 - Stage 3.4 Status: Completed and Verified
 - Stage 3.5 Status: Completed and Verified
 - Stage 3.6 Status: Completed and Verified
 - Stage 4.1 Status: Completed and Verified
 - Stage 4.2 Status: Completed and Verified
 - Stage 4.3 Status: Completed and Verified
-- Last Updated: December 17, 2026
+- Stage 5.1 Status: Completed and Verified
+- Stage 5.2 Status: Completed and Verified
+- Stage 5.3 Status: Completed and Verified
+- Stage 5.4 Status: Completed and Verified
+- Stage 5.5 Status: Completed and Verified
+- Stage 5.6 Status: Completed and Verified
+- Stage 5.7 Status: Completed and Verified
+- Last Updated: December 18, 2026
 
 ## Stage 3.4 – 3.6 Verification
 
@@ -58,6 +66,30 @@ Stage 4.1 Scope: Circuit graph as a DAG of typed nodes and directed edges, with 
 Stage 4.2 Scope: Combinational signal flow. The simulation computes a topological order when it is prepared, so a circuit that cannot be ordered is rejected before any value is produced. INPUT values are kept as driven, CONSTANT nodes take their value from the simulation state, and every other node is recomputed from its input ports.
 
 Stage 4.3 Scope: Structural validation (cycles of any length, fan-in that does not match the node kind, undriven gate input ports), truth-table extraction for any live node, and comparison of a node against an expected truth table. A table whose shape differs from the input count is a caller error, not a mismatch.
+
+---
+
+## Gate 5 Verification (December 18, 2026)
+
+- Model Round Trip Unit Tests: 59/59 PASSED
+- Gate 5 exit review report: `parameters : 17`, `file size : 176 bytes`, `outputs : identical bit for bit`, `correct : 4 / 4 trained, 4 / 4 reloaded`, `corrupt file : rejected (status 5)`
+- Main Engine Build: PASSED
+- GCC Compiler Warnings: None in the test build and the demo build
+- Practical demo program: `src/demo/roundtrip_main.c` (train, save to `models/xor.sne`, reload, compare, reject a damaged file)
+
+Stage 5.1 Scope: Network core. Create and destroy a flat-layout Network, validate layer sizes and activation types, and expose a bounds-checked weight accessor. A failed allocation frees everything already allocated and leaves the output Network zeroed.
+
+Stage 5.2 Scope: Activations and forward propagation. Sigmoid, ReLU and numerically stable Softmax with their derivatives, and a forward pass that writes `z` and `a` into the per-layer scratch buffers without allocating inside the loop.
+
+Stage 5.3 Scope: He and Xavier initialization from a fixed seed through Box-Muller, with every bias set to zero, so a given seed reproduces the same network on every run.
+
+Stage 5.4 Scope: Loss, output-gradient coupling, backpropagation and online SGD. The output delta stays specific to each (activation, loss) pair; the `y_hat - y` shortcut is used only for Sigmoid + BCE and Softmax + CE, never for MSE.
+
+Stage 5.5 Scope: Binary `.sne` persistence. Little-endian integers, every parameter written as its 64 raw bits, and a reader that validates the magic, the version, the layer count, every layer size, every activation, the dimension chain, the total length, the FNV-1a checksum and the finiteness of every parameter before handing a Network back.
+
+Stage 5.6 Scope: XOR training demo. A `2 -> 4 -> 1` sigmoid network trained on the four corners with a documented seed, learning rate and epoch count, reporting the initial loss, the final loss and the classification of all four samples.
+
+Stage 5.7 Scope: Model round trip. The trained network is written to `models/xor.sne`, reloaded into a fresh Network and evaluated again, and the two evaluations are compared field by field with exact equality rather than a tolerance. A buffer or file with a single flipped bit is rejected, and the rejected load leaves the output Network zeroed.
 
 ---
 
@@ -482,6 +514,7 @@ weights[out * input_size + in]
 | 5.4 | Loss, output-gradient coupling, backprop, online SGD | `loss.c`, `backprop.c` |
 | 5.5 | Binary .sne save/load with validation | `serialize.c` |
 | 5.6 | XOR training demo and Gate 5 exit review | `xor_demo.c` |
+| 5.7 | Model round trip: save, reload, bit-for-bit compare, corrupt rejection | `model_roundtrip.h`, `model_roundtrip.c`, `test_model_roundtrip.c` |
 
 Stage 5.1 — Network Core (scope):
 - Create a Network from an array of layer sizes and an array of ActivationType. Every Layer gets `weights[output_size * input_size]`, `biases[output_size]`, `z`, `a` and `delta`, all zero-initialized and all checked after allocation.
@@ -575,21 +608,28 @@ Stage 5.1 acceptance: unit tests all PASS with zero warnings under `-Wall -Wextr
 | **Gate 2 — Core System & Math** | **Completed** | Error (11/11), Memory (15/15), Math (25/25) |
 | **Gate 3 — Digital Logic Engine** | **Completed** | Stages 3.1–3.6 completed; Digital Logic (41/41), Truth Table (22/22), Boolean Expression (94/94), Equivalence (7/7), Simplification (289/289), main build/runtime passed (EXIT=0, December 13, 2026) |
 | Gate 4 — Circuit Analysis | Completed | Stages 4.1 to 4.3 completed; Circuit (65/65), Simulation (117/117), Verification (103/103), main build passed (December 17, 2026) |
-| **Gate 5 — ML Engine (C11)** | Not Started | MLP, Backprop, XOR, `.sne` serialization (MVP 2) |
-| **Gate 6 — Pretrained Models** | Not Started | Adapter interface & runtime evaluation |
+| **Gate 5 — ML Engine (C11)** | **Completed** | Stages 5.1–5.7 completed; Model Round Trip (59/59), exit review report passed, main build passed (December 18, 2026) |
+| **Gate 6 — Pretrained Models** | Next | Adapter interface & runtime evaluation |
 | **Gate 7 — Orchestrator** | Not Started | Task routing & Verification integration |
 | **Gate 8 — Interactive CLI** | Not Started | Unified safe user interface |
 | **Gate 9 — Expansion & TinyML** | Not Started | Mechatronics tracks & optimization |
 
-### Next Official Action —Gate 5 (Machine Learning Engine)
+### Next Official Action — Gate 6 (Pretrained Model Integration)
 
 Gate 4 Exit Review — Closed (December 17, 2026): the gate was closed after a clean build with zero GCC warnings, a successful full engine build with `circuit_verify.c` linked in, and 789 checks across eleven test executables with zero failures.
 
-Gate 5 — Machine Learning Engine (From Scratch in C11 — MVP 2):
+Gate 5 Exit Review — Closed (December 18, 2026): the gate was closed after a clean build with zero GCC warnings, 59/59 model round trip checks, and an exit review report that reported 17 parameters, a 176-byte model file, bit-for-bit identical outputs after reloading, 4/4 correct before and after, and a rejected corrupt file.
+
+Gate 5 — Machine Learning Engine (From Scratch in C11 — MVP 2) — completed:
 - Flat 1D contiguous weight storage with the index `weights[out * input_size + in]`.
 - Forward propagation, Sigmoid / ReLU / numerically stable Softmax, and He / Xavier initialization with a fixed seed.
 - Backpropagation with online SGD, keeping the output-gradient coupling specific to each (activation, loss) pair.
 - Binary `.sne` serialization with a validated header and rejection of corrupt or dimensionally inconsistent files.
+
+Gate 6 — Pretrained Model Integration (next):
+- Evaluate runtimes (ONNX Runtime and others) for Windows, C11, memory and licence.
+- Design the Model Adapter Interface inside `include/ai/`.
+- Load a compatible model, run inference, and validate input and output dimensions before execution.
 
 **Gate 3 Exit Review — Closed:** تم إغلاق البوابة بتاريخ December 13, 2026 بعد بناء نظيف بلا تحذيرات وتشغيل ناجح لـ `saif_engine.exe` بـ `EXIT=0`، واجتياز 504 فحصاً في الثنائيات الثمانية.
 
