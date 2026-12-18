@@ -111,6 +111,8 @@ const char *sne_backend_onnx_step_name(SneOnnxLoadStep step)
         return "entry";
     case SNE_ONNX_STEP_BIND:
         return "bind";
+    case SNE_ONNX_STEP_API:
+        return "api";
     default:
         break;
     }
@@ -123,6 +125,15 @@ int sne_backend_onnx_runtime_loaded(void)
     return g_loaded;
 }
 
+/*
+ * Stage 6.8 - the table on the load path.
+ *
+ * The order is open, symbol, entry, bind, api. The api step runs only when
+ * the header was visible at build time, because without the header there is
+ * no version to ask for and no type to point at. A failure at any step
+ * closes the handle and leaves the seam unbound, so the engine never holds
+ * a half loaded runtime.
+ */
 SneStatus sne_backend_onnx_load_runtime_from(const char *path)
 {
     SneEntryCast           cast;
@@ -167,6 +178,16 @@ SneStatus sne_backend_onnx_load_runtime_from(const char *path)
         sne_dynlib_close(handle);
         return status;
     }
+
+#if SNE_ONNX_HEADER_AVAILABLE
+    status = sne_backend_onnx_resolve_api();
+    if (status != SNE_OK) {
+        g_last_step = SNE_ONNX_STEP_API;
+        sne_backend_onnx_unbind();
+        sne_dynlib_close(handle);
+        return status;
+    }
+#endif
 
     g_library = handle;
     g_loaded = 1;
@@ -218,10 +239,15 @@ const void *sne_backend_onnx_api_table(void)
  * ask for, so the call refuses before it touches the seam. With the header
  * it asks the bound OrtApiBase for the table and keeps it only when the
  * runtime actually returns one.
+ *
+ * Stage 6.8 drops the SNE_WITH_ONNX condition from this guard. The header
+ * is the real requirement: a build that adds the include directory can ask
+ * for the table without also defining the compile switch, and a build with
+ * the switch but no header is already a hard error above.
  */
 SneStatus sne_backend_onnx_resolve_api(void)
 {
-#if defined(SNE_WITH_ONNX) && SNE_ONNX_HEADER_AVAILABLE
+#if SNE_ONNX_HEADER_AVAILABLE
     const void *table;
 
     if (g_api_base == NULL) {

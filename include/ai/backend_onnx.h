@@ -26,8 +26,7 @@
  * sne_backend_onnx_resolve_api asks the bound OrtApiBase for the versioned
  * table. Without the header it refuses with SNE_ERR_INVALID_ARG and stores
  * nothing. With the header it calls get_api(SNE_ONNX_API_VERSION) and keeps
- * the result in sne_backend_onnx_api_table. The call is not wired into the
- * load path yet; Stage 6.8 does that once a real library is present.
+ * the result in sne_backend_onnx_api_table.
  */
 #if defined(__has_include)
 #if __has_include(<onnxruntime_c_api.h>)
@@ -83,9 +82,6 @@ const SneAdapterOps *sne_backend_onnx_ops(void);
  * first release, so it is the only part of the ONNX ABI this header spells
  * out. The large OrtApi table stays behind the header that Stage 6.7 will
  * bring in.
- *
- * get_api is not called yet. It is declared so that the layout matches and
- * so that Stage 6.7 can ask for a versioned table through it.
  */
 
 #if defined(_WIN32) && !defined(_WIN64)
@@ -137,7 +133,8 @@ typedef enum SneOnnxLoadStep {
     SNE_ONNX_STEP_OPEN   = 1,
     SNE_ONNX_STEP_SYMBOL = 2,
     SNE_ONNX_STEP_ENTRY  = 3,
-    SNE_ONNX_STEP_BIND   = 4
+    SNE_ONNX_STEP_BIND   = 4,
+    SNE_ONNX_STEP_API    = 5
 } SneOnnxLoadStep;
 
 SneStatus      sne_backend_onnx_load_runtime_from(const char *path);
@@ -161,6 +158,27 @@ int         sne_backend_onnx_header_available(void);
 uint32_t    sne_backend_onnx_api_version(void);
 const void *sne_backend_onnx_api_table(void);
 SneStatus   sne_backend_onnx_resolve_api(void);
+
+/*
+ * Stage 6.8 - the table on the load path.
+ *
+ * Stage 6.7 could resolve the table but nothing called it, so a successful
+ * load left the seam bound and the table NULL. This stage wires the call
+ * into sne_backend_onnx_load_runtime_from, after the bind and before the
+ * handle is published.
+ *
+ * The call is guarded by SNE_ONNX_HEADER_AVAILABLE, not by SNE_WITH_ONNX.
+ * The header is what decides whether a table can exist at all, so a build
+ * that adds the include directory gets the table without also having to
+ * define the compile switch. A build without the header skips the step
+ * entirely and behaves exactly as it did in Stage 6.6.
+ *
+ * When the step runs and fails, SNE_ONNX_STEP_API is recorded, the seam is
+ * unbound and the handle is closed, so a failed load never leaves a bound
+ * seam or an open library behind. SNE_ONNX_STEP_API is the last step, so a
+ * caller that sees it knows the library was real and only the versioned
+ * table was refused.
+ */
 
 #ifdef __cplusplus
 }

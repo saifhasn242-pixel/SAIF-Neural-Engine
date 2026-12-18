@@ -195,6 +195,19 @@ int main(void)
     sne_backend_onnx_unbind();
     check(sne_backend_onnx_api_table() == NULL, "api: unbind leaves no table");
 
+    check(strcmp(sne_backend_onnx_step_name(SNE_ONNX_STEP_API), "api") == 0, "step: names api");
+    check((int)SNE_ONNX_STEP_API == 5, "step: the api step follows bind");
+    check(sne_backend_onnx_resolve_api() == SNE_ERR_INVALID_ARG, "api: resolve refuses while unbound");
+    check(sne_backend_onnx_api_table() == NULL, "api: an unbound resolve leaves no table");
+    check(sne_backend_onnx_bound() == 0, "api: an unbound resolve leaves the seam unbound");
+
+    status = sne_backend_onnx_load_runtime();
+    check(sne_backend_onnx_api_table() == NULL, "api: the load path leaves no table without the header");
+    check(sne_backend_onnx_last_step() != SNE_ONNX_STEP_API,
+          "api: the load path never records the api step without the header");
+    sne_backend_onnx_unload_runtime();
+    check(sne_backend_onnx_api_table() == NULL, "api: unload leaves no table");
+
     printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }
