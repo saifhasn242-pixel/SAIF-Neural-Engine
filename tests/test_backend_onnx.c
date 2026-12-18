@@ -124,7 +124,7 @@ int main(void)
 
     check(sne_dynlib_open(NULL, &handle) == SNE_ERR_NULL_PTR, "dynlib: open rejects a NULL name");
     check(sne_dynlib_open("x.dll", NULL) == SNE_ERR_NULL_PTR, "dynlib: open rejects a NULL out handle");
-    check(sne_dynlib_open("", &handle) == SNE_ERR_INVALID_ARG, "dynlib: open rejects an empty name");
+    check(sne_dynlib_open("", &handle) == SNE_ERR_INVALID_ARG, "dynlib: open rejects an empty path");
     check(handle == NULL, "dynlib: a rejected open leaves the handle NULL");
     check(sne_dynlib_open("sne_no_such_library_9f3a.dll", &handle) != SNE_OK, "dynlib: open reports a missing library");
     check(handle == NULL, "dynlib: a missing library leaves the handle NULL");
@@ -180,17 +180,32 @@ int main(void)
               "path: a symbol failure leaves the seam unbound");
     }
 
+#if SNE_ONNX_HEADER_AVAILABLE
+    check(sne_backend_onnx_header_available() == 1, "header: the header build sees the header");
+    check(SNE_ONNX_HEADER_AVAILABLE == sne_backend_onnx_header_available(),
+          "header: the macro matches the function");
+    check(sne_backend_onnx_api_version() != 0u, "header: the api version is non zero with the header");
+    check(SNE_ONNX_API_VERSION == sne_backend_onnx_api_version(),
+          "header: the macro version matches the function");
+#else
     check(sne_backend_onnx_header_available() == 0, "header: the default build has no header");
     check(SNE_ONNX_HEADER_AVAILABLE == sne_backend_onnx_header_available(),
           "header: the macro matches the function");
     check(sne_backend_onnx_api_version() == 0u, "header: the api version is zero without the header");
     check(SNE_ONNX_API_VERSION == sne_backend_onnx_api_version(),
           "header: the macro version matches the function");
+#endif
 
     check(sne_backend_onnx_bind(&g_complete) == SNE_OK, "api: the seam binds before resolve");
     check(sne_backend_onnx_api_table() == NULL, "api: no table before resolve");
+#if SNE_ONNX_HEADER_AVAILABLE
+    check(sne_backend_onnx_resolve_api() == SNE_ERR_INVALID_FORMAT,
+          "api: resolve reports a NULL table from get_api");
+    check(sne_backend_onnx_api_table() == NULL, "api: a NULL table leaves no table");
+#else
     check(sne_backend_onnx_resolve_api() == SNE_ERR_INVALID_ARG, "api: resolve refuses without the header");
     check(sne_backend_onnx_api_table() == NULL, "api: a refused resolve leaves no table");
+#endif
     check(sne_backend_onnx_bound() == 1, "api: a refused resolve leaves the seam bound");
     sne_backend_onnx_unbind();
     check(sne_backend_onnx_api_table() == NULL, "api: unbind leaves no table");
@@ -202,9 +217,18 @@ int main(void)
     check(sne_backend_onnx_bound() == 0, "api: an unbound resolve leaves the seam unbound");
 
     status = sne_backend_onnx_load_runtime();
+#if SNE_ONNX_HEADER_AVAILABLE
+    check((status == SNE_OK) == (sne_backend_onnx_api_table() != NULL),
+          "api: the table is present exactly when the load succeeded");
+    check(status == SNE_OK || sne_backend_onnx_last_step() == SNE_ONNX_STEP_API ||
+          sne_backend_onnx_last_step() == SNE_ONNX_STEP_OPEN ||
+          sne_backend_onnx_last_step() == SNE_ONNX_STEP_SYMBOL,
+          "api: a failed header load stops at or before the api step");
+#else
     check(sne_backend_onnx_api_table() == NULL, "api: the load path leaves no table without the header");
     check(sne_backend_onnx_last_step() != SNE_ONNX_STEP_API,
           "api: the load path never records the api step without the header");
+#endif
     sne_backend_onnx_unload_runtime();
     check(sne_backend_onnx_api_table() == NULL, "api: unload leaves no table");
 
