@@ -6,6 +6,9 @@
 # Backups
 *.bak
 
+# Generated models
+*.sne
+
 # Editor / OS
 .vscode/
 *.log

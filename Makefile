@@ -8,7 +8,7 @@ TARGET = saif_engine.exe
 SRC = $(wildcard src/*.c src/core/*.c src/ai/*.c src/engineering/digital_logic/*.c)
 HEADERS = $(wildcard include/*.h include/core/*.h include/ai/*.h include/engineering/*.h)
 
-TEST_BINS = test_error.exe test_memory.exe test_math.exe test_digital_logic.exe test_truth_table.exe test_boolean_expression.exe test_boolean_equivalence.exe test_boolean_simplification.exe test_circuit.exe test_circuit_sim.exe test_circuit_verify.exe test_network.exe test_activation.exe test_forward.exe test_init.exe test_loss.exe test_backprop.exe test_serialize.exe test_xor_demo.exe
+TEST_BINS = test_error.exe test_memory.exe test_math.exe test_digital_logic.exe test_truth_table.exe test_boolean_expression.exe test_boolean_equivalence.exe test_boolean_simplification.exe test_circuit.exe test_circuit_sim.exe test_circuit_verify.exe test_network.exe test_activation.exe test_forward.exe test_init.exe test_loss.exe test_backprop.exe test_serialize.exe test_xor_demo.exe test_model_roundtrip.exe
 all: $(TARGET)
 
 $(TARGET): $(SRC) $(HEADERS)
@@ -71,10 +71,16 @@ test_serialize.exe: tests/test_serialize.c src/ai/serialize.c src/ai/network.c s
 test_xor_demo.exe: tests/test_xor_demo.c src/ai/xor_demo.c src/ai/backprop.c src/ai/loss.c src/ai/forward.c src/ai/activation.c src/ai/init.c src/ai/network.c src/core/math_ops.c src/core/sne_memory.c src/core/sne_error.c $(HEADERS)
 	$(CC) $(CFLAGS) $(INCLUDES) $^ -o $@ $(LIBS)
 
+test_model_roundtrip.exe: tests/test_model_roundtrip.c src/ai/model_roundtrip.c src/ai/xor_demo.c src/ai/serialize.c src/ai/backprop.c src/ai/loss.c src/ai/forward.c src/ai/activation.c src/ai/init.c src/ai/network.c src/core/math_ops.c src/core/sne_memory.c src/core/sne_error.c $(HEADERS)
+	$(CC) $(CFLAGS) $(INCLUDES) $^ -o $@ $(LIBS)
+
 circuit_demo.exe: src/demo/circuit_demo.c src/engineering/digital_logic/circuit_verify.c src/engineering/digital_logic/circuit_sim.c src/engineering/digital_logic/circuit.c src/engineering/digital_logic/truth_table.c src/engineering/digital_logic/boolean_expression.c src/engineering/digital_logic/boolean_simplification.c src/engineering/digital_logic/boolean_equivalence.c src/core/sne_memory.c src/core/sne_error.c $(HEADERS)
 	$(CC) $(CFLAGS) $(INCLUDES) src/demo/circuit_demo.c src/engineering/digital_logic/circuit_verify.c src/engineering/digital_logic/circuit_sim.c src/engineering/digital_logic/circuit.c src/engineering/digital_logic/truth_table.c src/engineering/digital_logic/boolean_expression.c src/engineering/digital_logic/boolean_simplification.c src/engineering/digital_logic/boolean_equivalence.c src/core/sne_memory.c src/core/sne_error.c -o $@ $(LIBS)
 
 xor_demo.exe: src/demo/xor_demo_main.c src/ai/xor_demo.c src/ai/backprop.c src/ai/loss.c src/ai/forward.c src/ai/activation.c src/ai/init.c src/ai/network.c src/core/math_ops.c src/core/sne_memory.c src/core/sne_error.c $(HEADERS)
+	$(CC) $(CFLAGS) $(INCLUDES) $^ -o $@ $(LIBS)
+
+roundtrip_demo.exe: src/demo/roundtrip_main.c src/ai/model_roundtrip.c src/ai/xor_demo.c src/ai/serialize.c src/ai/backprop.c src/ai/loss.c src/ai/forward.c src/ai/activation.c src/ai/init.c src/ai/network.c src/core/math_ops.c src/core/sne_memory.c src/core/sne_error.c $(HEADERS)
 	$(CC) $(CFLAGS) $(INCLUDES) $^ -o $@ $(LIBS)
 
 test: $(TEST_BINS)
@@ -97,10 +103,12 @@ test: $(TEST_BINS)
 	.\test_backprop.exe
 	.\test_serialize.exe
 	.\test_xor_demo.exe
+	.\test_model_roundtrip.exe
 
-demo: circuit_demo.exe xor_demo.exe
+demo: circuit_demo.exe xor_demo.exe roundtrip_demo.exe
 	.\circuit_demo.exe
 	.\xor_demo.exe
+	.\roundtrip_demo.exe
 
 clean:
 	cmd /C "if exist $(TARGET) del /Q $(TARGET)"
@@ -123,7 +131,9 @@ clean:
 	cmd /C "if exist test_backprop.exe del /Q test_backprop.exe"
 	cmd /C "if exist test_serialize.exe del /Q test_serialize.exe"
 	cmd /C "if exist test_xor_demo.exe del /Q test_xor_demo.exe"
+	cmd /C "if exist test_model_roundtrip.exe del /Q test_model_roundtrip.exe"
 	cmd /C "if exist circuit_demo.exe del /Q circuit_demo.exe"
 	cmd /C "if exist xor_demo.exe del /Q xor_demo.exe"
+	cmd /C "if exist roundtrip_demo.exe del /Q roundtrip_demo.exe"
 
 .PHONY: all test demo clean
