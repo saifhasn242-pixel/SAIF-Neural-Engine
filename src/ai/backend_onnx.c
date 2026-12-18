@@ -4,8 +4,8 @@
 
 #include "platform/sne_dynlib.h"
 
-#if defined(SNE_WITH_ONNX)
-#error "SNE_WITH_ONNX is defined but the ONNX Runtime body lands in Stage 6.7"
+#if defined(SNE_WITH_ONNX) && !SNE_ONNX_HEADER_AVAILABLE
+#error "SNE_WITH_ONNX needs onnxruntime_c_api.h on the include path"
 #endif
 
 /*
@@ -18,6 +18,7 @@ typedef union SneEntryCast {
 } SneEntryCast;
 
 static const SneOnnxApiBase *g_api_base  = NULL;
+static const void            *g_api_table = NULL;
 static void                  *g_library   = NULL;
 static int                    g_loaded    = 0;
 static SneOnnxLoadStep        g_last_step = SNE_ONNX_STEP_NONE;
@@ -57,7 +58,8 @@ SneStatus sne_backend_onnx_bind(const SneOnnxApiBase *api_base)
 
 void sne_backend_onnx_unbind(void)
 {
-    g_api_base = NULL;
+    g_api_base  = NULL;
+    g_api_table = NULL;
 }
 
 SneStatus sne_backend_onnx_version(char *out_version, size_t out_size)
@@ -187,4 +189,53 @@ void sne_backend_onnx_unload_runtime(void)
 
     g_loaded = 0;
     g_last_step = SNE_ONNX_STEP_NONE;
+}
+
+/*
+ * Stage 6.7 - the header probe.
+ *
+ * The three probes below report what the build saw. They are constant for a
+ * given binary, so they are safe to call before anything is loaded and after
+ * everything is unloaded.
+ */
+int sne_backend_onnx_header_available(void)
+{
+    return SNE_ONNX_HEADER_AVAILABLE;
+}
+
+uint32_t sne_backend_onnx_api_version(void)
+{
+    return SNE_ONNX_API_VERSION;
+}
+
+const void *sne_backend_onnx_api_table(void)
+{
+    return g_api_table;
+}
+
+/*
+ * Without the header there is no OrtApi type to point at and no version to
+ * ask for, so the call refuses before it touches the seam. With the header
+ * it asks the bound OrtApiBase for the table and keeps it only when the
+ * runtime actually returns one.
+ */
+SneStatus sne_backend_onnx_resolve_api(void)
+{
+#if defined(SNE_WITH_ONNX) && SNE_ONNX_HEADER_AVAILABLE
+    const void *table;
+
+    if (g_api_base == NULL) {
+        return SNE_ERR_INVALID_ARG;
+    }
+
+    table = g_api_base->get_api(SNE_ONNX_API_VERSION);
+    if (table == NULL) {
+        return SNE_ERR_INVALID_FORMAT;
+    }
+
+    g_api_table = table;
+    return SNE_OK;
+#else
+    return SNE_ERR_INVALID_ARG;
+#endif
 }
