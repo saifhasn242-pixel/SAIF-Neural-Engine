@@ -59,6 +59,43 @@ static void xor_shuffle(size_t *order, size_t count, uint64_t *state)
     }
 }
 
+/*
+ * Formats a 64-bit unsigned value in decimal without a printf length
+ * modifier, because the Microsoft C runtime does not implement the
+ * long long conversions that ISO C11 requires.
+ */
+static void xor_format_u64(uint64_t value, char *out_text, size_t out_size)
+{
+    char digits[21];
+    size_t count = 0U;
+    size_t i = 0U;
+
+    if (out_text == NULL || out_size == 0U) {
+        return;
+    }
+
+    if (value == 0U) {
+        digits[count] = '0';
+        count += 1U;
+    }
+
+    while (value > 0U && count < sizeof(digits)) {
+        digits[count] = (char)('0' + (int)(value % 10U));
+        value /= 10U;
+        count += 1U;
+    }
+
+    if (count >= out_size) {
+        count = out_size - 1U;
+    }
+
+    for (i = 0U; i < count; ++i) {
+        out_text[i] = digits[count - 1U - i];
+    }
+
+    out_text[count] = '\0';
+}
+
 void sne_xor_default_config(SneXorConfig *out_config)
 {
     if (out_config == NULL) {
@@ -332,16 +369,19 @@ int sne_xor_demo_main(void)
     SneXorConfig config;
     SneXorResult result;
     SneStatus status;
+    char seed_text[24];
     size_t i = 0U;
 
     sne_xor_default_config(&config);
+
+    xor_format_u64(config.seed, seed_text, sizeof(seed_text));
 
     printf("=== SAIF Neural Engine - XOR Training Demo ===\n");
     printf("architecture : 2 -> %u -> 1 (sigmoid, sigmoid)\n", (unsigned)config.hidden_size);
     printf("loss         : mean squared error\n");
     printf("optimizer    : online SGD, learning rate %.3f\n", config.learning_rate);
     printf("epochs       : %u\n", (unsigned)config.epochs);
-    printf("seed         : %llu\n", (unsigned long long)config.seed);
+    printf("seed         : %s\n", seed_text);
 
     status = sne_xor_run(&config, &result);
     if (status != SNE_OK) {
