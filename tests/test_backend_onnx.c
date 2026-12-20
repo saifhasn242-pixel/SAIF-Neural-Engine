@@ -673,6 +673,73 @@ int main(void)
 #endif
     }
 
+    /*
+     * Stage 6.14 - the element type on the run path.
+     *
+     * The four refusals run in both builds. Every branch after them runs
+     * exactly four more, so this block adds eight checks whatever the
+     * machine has.
+     */
+    {
+        float  in_values[2];
+        float  out_values[2];
+        size_t written = 123u;
+
+        in_values[0]  = 3.5f;
+        in_values[1]  = -1.25f;
+        out_values[0] = 0.0f;
+        out_values[1] = 0.0f;
+
+        check(sne_backend_onnx_run(in_values, 2u, out_values, 0u, &written) == SNE_ERR_INVALID_ARG,
+              "run: a zero output capacity is refused");
+        check(written == 0u, "run: the out length stays zero on a zero capacity");
+        check(sne_backend_onnx_run(in_values, 0u, out_values, 0u, &written) == SNE_ERR_INVALID_ARG,
+              "run: a zero input length with a zero capacity is refused");
+        check(sne_backend_onnx_run(in_values, 2u, NULL, 0u, &written) == SNE_ERR_NULL_PTR,
+              "run: a NULL output with a zero capacity is refused");
+
+#if SNE_ONNX_HEADER_AVAILABLE
+        {
+            SneStatus load_status;
+
+            check(sne_adapter_create(SNE_BACKEND_ONNXRUNTIME, &adapter) == SNE_OK && adapter != NULL,
+                  "dtype: the adapter is built for the typed run");
+            load_status = sne_adapter_load(adapter, "models/tiny_identity.onnx");
+            if (load_status == SNE_OK) {
+                check(sne_backend_onnx_run(in_values, 2u, out_values, 2u, &written) == SNE_OK &&
+                      out_values[0] == 3.5f && out_values[1] == -1.25f,
+                      "run: the typed path copies the input");
+                check(written == 2u, "run: the typed path reports two elements");
+                out_values[0] = 0.0f;
+                out_values[1] = 0.0f;
+                check(sne_backend_onnx_run(in_values, 2u, out_values, 1u, &written) == SNE_ERR_OVERFLOW &&
+                      out_values[0] == 0.0f && out_values[1] == 0.0f,
+                      "run: a short capacity is refused on the typed path");
+            } else {
+                check(load_status == SNE_ERR_INVALID_ARG || load_status == SNE_ERR_FILE_IO,
+                      "dtype: the typed load reports a defined status");
+                check(sne_backend_onnx_run(in_values, 2u, out_values, 2u, &written) == SNE_ERR_INVALID_ARG &&
+                      written == 0u,
+                      "run: the typed path refuses without a session");
+                check(out_values[0] == 0.0f && out_values[1] == 0.0f,
+                      "run: the typed path leaves the output untouched");
+            }
+
+            sne_adapter_destroy(adapter);
+            adapter = NULL;
+            sne_backend_onnx_unload_runtime();
+        }
+#else
+        check(sne_backend_onnx_run(in_values, 2u, out_values, 2u, &written) == SNE_ERR_INVALID_ARG,
+              "run: the typed path refuses without the header");
+        check(written == 0u, "run: the typed path leaves the out length zero without the header");
+        check(out_values[0] == 0.0f && out_values[1] == 0.0f,
+              "run: the typed path leaves the output untouched without the header");
+        check(sne_adapter_dtype_size(SNE_DTYPE_I64) == 8u,
+              "dtype: the int64 width stays eight on the typed path");
+#endif
+    }
+
     printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }
