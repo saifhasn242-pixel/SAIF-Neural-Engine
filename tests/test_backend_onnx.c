@@ -613,6 +613,66 @@ int main(void)
 #endif
     }
 
+    /*
+     * Stage 6.13 - the element type of a tensor.
+     *
+     * The width table is public, so the four width checks run in both
+     * builds. The graph checks after them split on the header, and every
+     * branch runs exactly five more, so this block adds nine checks
+     * whatever the machine has.
+     */
+    {
+        check(sne_adapter_dtype_size(SNE_DTYPE_F32) == 4u, "dtype: the float width is four");
+        check(sne_adapter_dtype_size(SNE_DTYPE_I64) == 8u, "dtype: the int64 width is eight");
+        check(sne_adapter_dtype_size(SNE_DTYPE_UNKNOWN) == 0u, "dtype: the unknown width is zero");
+        check(sne_adapter_dtype_size(SNE_DTYPE_F32) == sizeof(float),
+              "dtype: the float width matches sizeof float");
+
+#if SNE_ONNX_HEADER_AVAILABLE
+        {
+            SneModelInfo info;
+            SneStatus    load_status;
+
+            check(sne_adapter_create(SNE_BACKEND_ONNXRUNTIME, &adapter) == SNE_OK && adapter != NULL,
+                  "dtype: the adapter is built for the probe");
+
+            load_status = sne_adapter_load(adapter, "models/tiny_identity.onnx");
+            if (load_status == SNE_OK) {
+                check(sne_adapter_info(adapter, &info) == SNE_OK,
+                      "dtype: the probe info is available");
+                check(info.inputs[0].dtype == SNE_DTYPE_F32 &&
+                      info.outputs[0].dtype == SNE_DTYPE_F32,
+                      "dtype: the identity graph is float on both sides");
+                check(info.inputs[0].byte_size == info.inputs[0].elem_count * sizeof(float) &&
+                      info.outputs[0].byte_size == info.outputs[0].elem_count * sizeof(float),
+                      "dtype: the byte size follows the width on both sides");
+                check(sne_adapter_validate_input(adapter, 2u) == SNE_OK,
+                      "dtype: the loaded graph accepts its own length");
+            } else {
+                check(load_status == SNE_ERR_INVALID_ARG || load_status == SNE_ERR_FILE_IO,
+                      "dtype: the probe load reports a defined status");
+                check(sne_adapter_info(adapter, &info) == SNE_ERR_INVALID_ARG,
+                      "dtype: a refused load leaves no info");
+                check(sne_adapter_validate_input(adapter, 2u) != SNE_OK,
+                      "dtype: a refused load leaves no valid graph");
+                check(sne_backend_onnx_session_ready() == 0,
+                      "dtype: a refused load leaves no session");
+            }
+
+            sne_adapter_destroy(adapter);
+            adapter = NULL;
+            sne_backend_onnx_unload_runtime();
+        }
+#else
+        check(sne_adapter_dtype_size(SNE_DTYPE_F64) == 8u, "dtype: the double width is eight");
+        check(sne_adapter_dtype_size(SNE_DTYPE_I32) == 4u, "dtype: the int32 width is four");
+        check(sne_adapter_dtype_size(SNE_DTYPE_I8) == 1u, "dtype: the int8 width is one");
+        check(sne_adapter_dtype_size(SNE_DTYPE_U8) == 1u, "dtype: the uint8 width is one");
+        check(sne_adapter_dtype_size(SNE_DTYPE_F32) * 2u == 8u,
+              "dtype: the float width doubles to eight");
+#endif
+    }
+
     printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }
