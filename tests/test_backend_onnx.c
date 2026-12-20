@@ -601,6 +601,7 @@ int main(void)
         check(sne_backend_onnx_session_ready() == 0, "adapter: destroy releases the session");
         sne_backend_onnx_unload_runtime();
 #else
+        (void)load_status;
         check(sne_backend_onnx_ops() == NULL, "adapter: there is no table without the header");
         check(sne_adapter_lookup(SNE_BACKEND_ONNXRUNTIME) == NULL,
               "adapter: the registry stays empty without the header");
