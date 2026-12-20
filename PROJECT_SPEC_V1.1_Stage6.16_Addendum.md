@@ -2,21 +2,22 @@
 
 - **Version:** 1.1 (Addendum to `PROJECT_SPEC_V1.1_Stage3.4_Updated.md`)
 - **Branch:** `gate4-stage4.1`
-- **Head at writing:** `d0933f7` — Stage 6.16: compare the rank and every axis on the typed run
-- **Last Updated:** December 20, 2026
+- **Head at writing:** `9bcd66d` — Stage 6.18: open the Gate 6 exit review record
+- **Last Updated:** December 21, 2026
 
 ## Project Status
 
 This block supersedes the Project Status block in the main specification, which still reads `Gate 6 — Next`.
 
-- Current Gate: Gate 6 — Pretrained Model Integration (In Progress)
-- Current Stage: Stage 6.16 completed and verified
-- Latest Completed Stage: Stage 6.16 — Rank and axis comparison on the typed run
-- Gate 6 Status: In Progress — Stages 6.1 through 6.16 landed, exit review not yet held
+- Current Gate: Gate 6 — Pretrained Model Integration (Completed)
+- Current Stage: Stage 6.19 completed and verified
+- Latest Completed Stage: Stage 6.19 — Gate 6 exit review closed on the clean-clone run
+- Gate 6 Status: Completed — Stages 6.1 through 6.19 landed, exit review closed in `PROJECT_SPEC_V1.1_Stage6.Exit_Review.md`
 - Gate 5 Status: Completed
 - Gate 4 Status: Completed
 - Gate 3 Status: Completed
-- Stage 6.1 through Stage 6.16 Status: Completed and Verified
+- Gate 7 Status: Not opened
+- Stage 6.1 through Stage 6.19 Status: Completed and Verified
 
 ## Gate 6 Verification (December 20, 2026)
 
@@ -68,6 +69,12 @@ Stage 6.15 Scope: `SneTensorSpec` passed through the adapter run for I64. The ad
 
 Stage 6.16 Scope: Rank and axis comparison on the typed run. `sne_adapter_check_run_spec` compares `rank` and then every axis against the declaration before the call is allowed, so a declaration of `[1,2]` no longer accepts a specification of `[2,1]` whose element count and byte size happen to match. The loop runs over `declared->rank`, already capped by `SNE_ADAPTER_MAX_DIMS`. 15 checks added, taking the adapter suite to 102.
 
+Stage 6.17 Scope: Gate 6 status recorded. `PROJECT_SPEC_V1.1_Stage6.16_Addendum.md` carries the status block, the three verification runs and the sixteen stage descriptions, and the main specification is left byte for byte unchanged.
+
+Stage 6.18 Scope: Gate 6 exit review opened. `PROJECT_SPEC_V1.1_Stage6.Exit_Review.md` lists eight exit criteria, marks seven Met from builds that exist, and leaves the clean-clone criterion Pending. It also records two coverage findings taken from the `Makefile` itself.
+
+Stage 6.19 Scope: Gate 6 exit review closed. The clean clone at `9bcd66d` ran `mingw32-make clean` then `mingw32-make test`, and the fourteen binaries whose output was read gave 1006 checks with 0 failed. The eighth criterion is Met, the sign-off reads Passed, and Gate 6 is closed.
+
 ## Open Items
 
 1. No physical `int64` model sits in `models/`. The type and shape refusals are covered through the fake table and the adapter boundary, and a real graph would need a runtime to be validated before it entered the repository.
@@ -77,4 +84,4 @@ Stage 6.16 Scope: Rank and axis comparison on the typed run. `sne_adapter_check_
 
 ## Next Official Action
 
-Gate 6 exit review: confirm the three suites on a clean clone, then close Gate 6 and open Gate 7.
+Gate 7 scope: define the next gate before any code is written. Gate 6 is closed and Gate 7 is not opened by this addendum.
