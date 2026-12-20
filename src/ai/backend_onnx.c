@@ -57,6 +57,9 @@ int sne_backend_onnx_compiled(void)
 static SneStatus onnx_ops_load(void *self, const char *path, SneModelInfo *out_info);
 static SneStatus onnx_ops_run(void *self, const float *input, size_t input_len,
                               float *output, size_t output_len);
+static SneStatus onnx_ops_run_spec(void *self, const SneTensorSpec *input_spec,
+                                   const void *input, const SneTensorSpec *output_spec,
+                                   void *output);
 static void      onnx_ops_unload(void *self);
 static const char *onnx_ops_name(const void *self);
 
@@ -65,7 +68,8 @@ static const SneAdapterOps g_onnx_ops = {
     onnx_ops_load,
     onnx_ops_run,
     onnx_ops_unload,
-    onnx_ops_name
+    onnx_ops_name,
+    onnx_ops_run_spec
 };
 #endif
 
@@ -944,8 +948,261 @@ static SneStatus onnx_tensor_shape(int is_input, size_t index, int64_t *dims,
     }
     return SNE_OK;
 }
+
+/*
+ * Stage 6.15 - the byte core.
+ *
+ * Both run paths end here. The float path turns its element counts into
+ * bytes with the width of SNE_DTYPE_F32 and asks for that type; the typed
+ * path passes the byte sizes and the type it read from the specs. The core
+ * reads the declaration once, so the two paths cannot disagree about the
+ * width of an element.
+ *
+ * required_type pins the element type when the caller already knows it.
+ * ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED means the caller does not care,
+ * and the core then only requires that the input and the output agree,
+ * because the engine carries one type through a run.
+ */
+static SneStatus onnx_run_core(const void *input, size_t input_bytes,
+                               void *output, size_t output_bytes,
+                               ONNXTensorElementDataType required_type,
+                               size_t *out_elements)
+{
+    const OrtApi *api = onnx_api();
+    OrtMemoryInfo *memory_info = NULL;
+    OrtValue      *input_value = NULL;
+    OrtValue      *output_value = NULL;
+    OrtTensorTypeAndShapeInfo *output_info = NULL;
+    OrtStatus     *ort_status;
+    const char    *input_names[1];
+    const char    *output_names[1];
+    const OrtValue *inputs[1];
+    OrtValue      *outputs[1];
+    char           input_name[SNE_ONNX_MAX_NAME];
+    char           output_name[SNE_ONNX_MAX_NAME];
+    int64_t        input_dims[SNE_ONNX_MAX_RANK];
+    int64_t        output_dims[SNE_ONNX_MAX_RANK];
+    size_t         input_rank = 0u;
+    size_t         output_rank = 0u;
+    size_t         input_elements = 0u;
+    size_t         output_elements = 0u;
+    size_t         produced = 0u;
+    size_t         input_unit = 0u;
+    size_t         output_unit = 0u;
+    size_t         input_declared = 0u;
+    size_t         output_declared = 0u;
+    ONNXTensorElementDataType input_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+    ONNXTensorElementDataType output_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+    ONNXTensorElementDataType produced_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+    int            is_tensor = 0;
+    void          *raw = NULL;
+    SneStatus      status;
+
+    if (out_elements == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    *out_elements = 0u;
+
+    if (input == NULL || output == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    if (input_bytes == 0u || output_bytes == 0u) {
+        return SNE_ERR_INVALID_ARG;
+    }
+    if (api == NULL || g_session == NULL) {
+        return SNE_ERR_INVALID_ARG;
+    }
+
+    status = onnx_tensor_shape(1, 0u, input_dims, SNE_ONNX_MAX_RANK,
+                               &input_rank, &input_elements, &input_type);
+    if (status != SNE_OK) {
+        return status;
+    }
+    status = onnx_tensor_shape(0, 0u, output_dims, SNE_ONNX_MAX_RANK,
+                               &output_rank, &output_elements, &output_type);
+    if (status != SNE_OK) {
+        return status;
+    }
+
+    /*
+     * The declared type is checked before any buffer is measured, so a
+     * graph the engine cannot carry is refused for the right reason and
+     * not because its byte size happened to look wrong.
+     */
+    if (required_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED &&
+        (input_type != required_type || output_type != required_type)) {
+        return SNE_ERR_INVALID_FORMAT;
+    }
+    if (input_type != output_type) {
+        return SNE_ERR_INVALID_FORMAT;
+    }
+
+    status = onnx_element_width(input_type, NULL, &input_unit);
+    if (status != SNE_OK) {
+        return status;
+    }
+    status = onnx_element_width(output_type, NULL, &output_unit);
+    if (status != SNE_OK) {
+        return status;
+    }
+
+    if (sne_check_mul_overflow(input_elements, input_unit, &input_declared) != SNE_OK) {
+        return SNE_ERR_OVERFLOW;
+    }
+    if (sne_check_mul_overflow(output_elements, output_unit, &output_declared) != SNE_OK) {
+        return SNE_ERR_OVERFLOW;
+    }
+
+    /*
+     * The byte size the caller handed over is compared with the byte size
+     * the graph declares. An int64 graph read through a float buffer is
+     * refused here, because eight bytes per element never equals four.
+     */
+    if (input_bytes != input_declared) {
+        return SNE_ERR_INVALID_ARG;
+    }
+    if (output_bytes < output_declared) {
+        return SNE_ERR_OVERFLOW;
+    }
+
+    status = sne_backend_onnx_session_input_name(0u, input_name, sizeof input_name);
+    if (status != SNE_OK) {
+        return status;
+    }
+    status = sne_backend_onnx_session_output_name(0u, output_name, sizeof output_name);
+    if (status != SNE_OK) {
+        return status;
+    }
+
+    ort_status = api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &memory_info);
+    if (ort_status != NULL) {
+        api->ReleaseStatus(ort_status);
+        return SNE_ERR_INVALID_FORMAT;
+    }
+    if (memory_info == NULL) {
+        return SNE_ERR_INVALID_FORMAT;
+    }
+
+    ort_status = api->CreateTensorWithDataAsOrtValue(memory_info, (void *)input,
+                                                    input_declared, input_dims, input_rank,
+                                                    input_type,
+                                                    &input_value);
+    if (ort_status != NULL) {
+        api->ReleaseStatus(ort_status);
+        status = SNE_ERR_INVALID_FORMAT;
+        goto done;
+    }
+    if (input_value == NULL) {
+        status = SNE_ERR_INVALID_FORMAT;
+        goto done;
+    }
+
+    input_names[0]  = input_name;
+    output_names[0] = output_name;
+    inputs[0]       = input_value;
+    outputs[0]      = NULL;
+
+    ort_status = api->Run(g_session, NULL, input_names, inputs, 1u,
+                          output_names, 1u, outputs);
+    if (ort_status != NULL) {
+        api->ReleaseStatus(ort_status);
+        status = SNE_ERR_INVALID_FORMAT;
+        goto done;
+    }
+
+    output_value = outputs[0];
+    if (output_value == NULL) {
+        status = SNE_ERR_INVALID_FORMAT;
+        goto done;
+    }
+
+    ort_status = api->IsTensor(output_value, &is_tensor);
+    if (ort_status != NULL) {
+        api->ReleaseStatus(ort_status);
+        status = SNE_ERR_INVALID_FORMAT;
+        goto done;
+    }
+    if (is_tensor == 0) {
+        status = SNE_ERR_INVALID_FORMAT;
+        goto done;
+    }
+
+    ort_status = api->GetTensorTypeAndShape(output_value, &output_info);
+    if (ort_status != NULL) {
+        api->ReleaseStatus(ort_status);
+        status = SNE_ERR_INVALID_FORMAT;
+        goto done;
+    }
+    if (output_info == NULL) {
+        status = SNE_ERR_INVALID_FORMAT;
+        goto done;
+    }
+
+    ort_status = api->GetTensorShapeElementCount(output_info, &produced);
+    if (ort_status != NULL) {
+        api->ReleaseStatus(ort_status);
+        status = SNE_ERR_INVALID_FORMAT;
+        goto done;
+    }
+
+    ort_status = api->GetTensorElementType(output_info, &produced_type);
+    api->ReleaseTensorTypeAndShapeInfo(output_info);
+    output_info = NULL;
+    if (ort_status != NULL) {
+        api->ReleaseStatus(ort_status);
+        status = SNE_ERR_INVALID_FORMAT;
+        goto done;
+    }
+    if (produced_type != output_type) {
+        status = SNE_ERR_INVALID_FORMAT;
+        goto done;
+    }
+    if (produced != output_elements) {
+        status = SNE_ERR_INVALID_FORMAT;
+        goto done;
+    }
+
+    ort_status = api->GetTensorMutableData(output_value, &raw);
+    if (ort_status != NULL) {
+        api->ReleaseStatus(ort_status);
+        status = SNE_ERR_INVALID_FORMAT;
+        goto done;
+    }
+    if (raw == NULL) {
+        status = SNE_ERR_INVALID_FORMAT;
+        goto done;
+    }
+
+    memcpy(output, raw, output_declared);
+    *out_elements = produced;
+    status = SNE_OK;
+
+done:
+    if (output_info != NULL) {
+        api->ReleaseTensorTypeAndShapeInfo(output_info);
+    }
+    if (output_value != NULL) {
+        api->ReleaseValue(output_value);
+    }
+    if (input_value != NULL) {
+        api->ReleaseValue(input_value);
+    }
+    if (memory_info != NULL) {
+        api->ReleaseMemoryInfo(memory_info);
+    }
+    return status;
+}
 #endif
 
+/*
+ * Stage 6.11 - the run, kept as the float entry.
+ *
+ * Stage 6.15 moves the body into onnx_run_core and leaves this function as
+ * the float face of it: the element counts become byte sizes with the width
+ * of SNE_DTYPE_F32, and the core is asked for that type. A graph that
+ * declares anything else is refused by the core, so the float entry cannot
+ * be used to read an int64 graph through a float buffer.
+ */
 SneStatus sne_backend_onnx_run(const float *input, size_t input_length,
                                float *output, size_t output_capacity,
                                size_t *out_length)
@@ -964,244 +1221,21 @@ SneStatus sne_backend_onnx_run(const float *input, size_t input_length,
 
 #if SNE_ONNX_HEADER_AVAILABLE
     {
-        const OrtApi *api = onnx_api();
-        OrtMemoryInfo *memory_info = NULL;
-        OrtValue      *input_value = NULL;
-        OrtValue      *output_value = NULL;
-        OrtTensorTypeAndShapeInfo *output_info = NULL;
-        OrtStatus     *ort_status;
-        const char    *input_names[1];
-        const char    *output_names[1];
-        const OrtValue *inputs[1];
-        OrtValue      *outputs[1];
-        char           input_name[SNE_ONNX_MAX_NAME];
-        char           output_name[SNE_ONNX_MAX_NAME];
-        int64_t        input_dims[SNE_ONNX_MAX_RANK];
-        int64_t        output_dims[SNE_ONNX_MAX_RANK];
-        size_t         input_rank = 0u;
-        size_t         output_rank = 0u;
-        size_t         input_elements = 0u;
-        size_t         output_elements = 0u;
-        size_t         produced = 0u;
-        size_t         input_bytes = 0u;
-        size_t         output_bytes = 0u;
-        size_t         input_unit = 0u;
-        size_t         output_unit = 0u;
-        ONNXTensorElementDataType input_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
-        ONNXTensorElementDataType output_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
-        ONNXTensorElementDataType produced_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
-        int            is_tensor = 0;
-        void          *raw = NULL;
-        SneStatus      status;
+        size_t unit = sne_adapter_dtype_size(SNE_DTYPE_F32);
+        size_t input_bytes = 0u;
+        size_t output_bytes = 0u;
 
-        if (api == NULL || g_session == NULL) {
-            return SNE_ERR_INVALID_ARG;
+        if (sne_check_mul_overflow(input_length, unit, &input_bytes) != SNE_OK) {
+            return SNE_ERR_OVERFLOW;
         }
-
-        status = onnx_tensor_shape(1, 0u, input_dims, SNE_ONNX_MAX_RANK,
-                                   &input_rank, &input_elements, &input_type);
-        if (status != SNE_OK) {
-            return status;
-        }
-        status = onnx_tensor_shape(0, 0u, output_dims, SNE_ONNX_MAX_RANK,
-                                   &output_rank, &output_elements, &output_type);
-        if (status != SNE_OK) {
-            return status;
-        }
-
-        /*
-         * The length is checked against the declared element count before
-         * any tensor exists, so a caller that passes the wrong number of
-         * floats is refused instead of having the runtime read past the
-         * buffer.
-         */
-        if (input_length != input_elements) {
-            return SNE_ERR_INVALID_ARG;
-        }
-        if (output_capacity < output_elements) {
+        if (sne_check_mul_overflow(output_capacity, unit, &output_bytes) != SNE_OK) {
             return SNE_ERR_OVERFLOW;
         }
 
-        /*
-         * Stage 6.14 - the width comes from the declaration.
-         *
-         * The buffer is float, so a graph that declares anything else is
-         * refused here instead of being reinterpreted: an int64 input would
-         * make the runtime read eight bytes per element out of a four byte
-         * buffer, and every bounds check below would be wrong by half.
-         */
-        if (input_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
-            output_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
-            return SNE_ERR_INVALID_FORMAT;
-        }
-
-        status = onnx_element_width(input_type, NULL, &input_unit);
-        if (status != SNE_OK) {
-            return status;
-        }
-        status = onnx_element_width(output_type, NULL, &output_unit);
-        if (status != SNE_OK) {
-            return status;
-        }
-
-        if (sne_check_mul_overflow(input_length, input_unit, &input_bytes) != SNE_OK) {
-            return SNE_ERR_OVERFLOW;
-        }
-        if (sne_check_mul_overflow(output_elements, output_unit, &output_bytes) != SNE_OK) {
-            return SNE_ERR_OVERFLOW;
-        }
-
-        status = sne_backend_onnx_session_input_name(0u, input_name, sizeof input_name);
-        if (status != SNE_OK) {
-            return status;
-        }
-        status = sne_backend_onnx_session_output_name(0u, output_name, sizeof output_name);
-        if (status != SNE_OK) {
-            return status;
-        }
-
-        ort_status = api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &memory_info);
-        if (ort_status != NULL) {
-            api->ReleaseStatus(ort_status);
-            return SNE_ERR_INVALID_FORMAT;
-        }
-        if (memory_info == NULL) {
-            return SNE_ERR_INVALID_FORMAT;
-        }
-
-        /*
-         * The buffer is not copied: the header states that p_data is owned
-         * by the caller and that ReleaseValue will not release it. The cast
-         * drops const only because the signature asks for void *, and the
-         * runtime does not write to an input tensor.
-         */
-        ort_status = api->CreateTensorWithDataAsOrtValue(memory_info, (void *)input,
-                                                        input_bytes, input_dims, input_rank,
-                                                        input_type,
-                                                        &input_value);
-        if (ort_status != NULL) {
-            api->ReleaseStatus(ort_status);
-            status = SNE_ERR_INVALID_FORMAT;
-            goto done;
-        }
-        if (input_value == NULL) {
-            status = SNE_ERR_INVALID_FORMAT;
-            goto done;
-        }
-
-        input_names[0]  = input_name;
-        output_names[0] = output_name;
-        inputs[0]       = input_value;
-        outputs[0]      = NULL;
-
-        ort_status = api->Run(g_session, NULL, input_names, inputs, 1u,
-                              output_names, 1u, outputs);
-        if (ort_status != NULL) {
-            api->ReleaseStatus(ort_status);
-            status = SNE_ERR_INVALID_FORMAT;
-            goto done;
-        }
-
-        output_value = outputs[0];
-        if (output_value == NULL) {
-            status = SNE_ERR_INVALID_FORMAT;
-            goto done;
-        }
-
-        ort_status = api->IsTensor(output_value, &is_tensor);
-        if (ort_status != NULL) {
-            api->ReleaseStatus(ort_status);
-            status = SNE_ERR_INVALID_FORMAT;
-            goto done;
-        }
-        if (is_tensor == 0) {
-            status = SNE_ERR_INVALID_FORMAT;
-            goto done;
-        }
-
-        ort_status = api->GetTensorTypeAndShape(output_value, &output_info);
-        if (ort_status != NULL) {
-            api->ReleaseStatus(ort_status);
-            status = SNE_ERR_INVALID_FORMAT;
-            goto done;
-        }
-        if (output_info == NULL) {
-            status = SNE_ERR_INVALID_FORMAT;
-            goto done;
-        }
-
-        ort_status = api->GetTensorShapeElementCount(output_info, &produced);
-        if (ort_status != NULL) {
-            api->ReleaseStatus(ort_status);
-            status = SNE_ERR_INVALID_FORMAT;
-            goto done;
-        }
-
-        /*
-         * Stage 6.14 - the produced type is read from the value the runtime
-         * returned, not from the declaration. A graph that declares float
-         * and returns int64 would otherwise be copied as float and every
-         * element after the first would be garbage.
-         */
-        ort_status = api->GetTensorElementType(output_info, &produced_type);
-        api->ReleaseTensorTypeAndShapeInfo(output_info);
-        output_info = NULL;
-        if (ort_status != NULL) {
-            api->ReleaseStatus(ort_status);
-            status = SNE_ERR_INVALID_FORMAT;
-            goto done;
-        }
-        if (produced_type != output_type) {
-            status = SNE_ERR_INVALID_FORMAT;
-            goto done;
-        }
-
-        /*
-         * The declared output count and the produced count are compared
-         * before the copy. A graph that declares [1,2] and returns [1,3]
-         * would otherwise write past the caller buffer, and that is a bounds
-         * check, not a shape check.
-         */
-        if (produced != output_elements) {
-            status = SNE_ERR_INVALID_FORMAT;
-            goto done;
-        }
-
-        ort_status = api->GetTensorMutableData(output_value, &raw);
-        if (ort_status != NULL) {
-            api->ReleaseStatus(ort_status);
-            status = SNE_ERR_INVALID_FORMAT;
-            goto done;
-        }
-        if (raw == NULL) {
-            status = SNE_ERR_INVALID_FORMAT;
-            goto done;
-        }
-
-        memcpy(output, raw, output_bytes);
-        *out_length = produced;
-        status = SNE_OK;
-
-    done:
-        if (output_info != NULL) {
-            api->ReleaseTensorTypeAndShapeInfo(output_info);
-        }
-        if (output_value != NULL) {
-            api->ReleaseValue(output_value);
-        }
-        if (input_value != NULL) {
-            api->ReleaseValue(input_value);
-        }
-        if (memory_info != NULL) {
-            api->ReleaseMemoryInfo(memory_info);
-        }
-        return status;
+        return onnx_run_core(input, input_bytes, output, output_bytes,
+                             ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, out_length);
     }
 #else
-    (void)input;
-    (void)input_length;
-    (void)output;
-    (void)output_capacity;
     return SNE_ERR_INVALID_ARG;
 #endif
 }
@@ -1415,6 +1449,86 @@ static SneStatus onnx_ops_run(void *self, const float *input, size_t input_len,
         return status;
     }
     if (written != output_len) {
+        return SNE_ERR_INVALID_FORMAT;
+    }
+    return SNE_OK;
+}
+
+/*
+ * Stage 6.15 - the declared type back to the runtime type.
+ *
+ * The reverse of onnx_element_width, and the same two types. A spec that
+ * carries a type the engine cannot hand to the runtime is refused before
+ * the core is reached.
+ */
+static SneStatus onnx_type_from_dtype(SneDataType dtype, ONNXTensorElementDataType *out_type)
+{
+    if (out_type == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    *out_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+
+    switch (dtype) {
+    case SNE_DTYPE_F32:
+        *out_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT;
+        return SNE_OK;
+    case SNE_DTYPE_I64:
+        *out_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64;
+        return SNE_OK;
+    default:
+        break;
+    }
+
+    return SNE_ERR_INVALID_FORMAT;
+}
+
+/*
+ * Stage 6.15 - the typed run.
+ *
+ * The adapter has already checked both specs against the info it holds, so
+ * the byte sizes here are the declared byte sizes and not a caller claim.
+ * The core still compares them with the graph, because the graph is the
+ * only authority on how many bytes an element takes.
+ */
+static SneStatus onnx_ops_run_spec(void *self, const SneTensorSpec *input_spec,
+                                   const void *input, const SneTensorSpec *output_spec,
+                                   void *output)
+{
+    ONNXTensorElementDataType input_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+    ONNXTensorElementDataType output_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+    size_t    produced = 0u;
+    SneStatus status;
+
+    (void)self;
+
+    if (input_spec == NULL || output_spec == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    if (input == NULL || output == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    if (input_spec->byte_size == 0u || output_spec->byte_size == 0u) {
+        return SNE_ERR_INVALID_ARG;
+    }
+
+    status = onnx_type_from_dtype(input_spec->dtype, &input_type);
+    if (status != SNE_OK) {
+        return status;
+    }
+    status = onnx_type_from_dtype(output_spec->dtype, &output_type);
+    if (status != SNE_OK) {
+        return status;
+    }
+    if (input_type != output_type) {
+        return SNE_ERR_INVALID_FORMAT;
+    }
+
+    status = onnx_run_core(input, input_spec->byte_size, output, output_spec->byte_size,
+                           input_type, &produced);
+    if (status != SNE_OK) {
+        return status;
+    }
+    if (produced != output_spec->elem_count) {
         return SNE_ERR_INVALID_FORMAT;
     }
     return SNE_OK;

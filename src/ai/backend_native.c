@@ -172,7 +172,8 @@ static const SneAdapterOps g_native_ops = {
     native_load,
     native_run,
     native_unload,
-    native_backend_name
+    native_backend_name,
+    NULL
 };
 
 const SneAdapterOps *sne_backend_native_ops(void)

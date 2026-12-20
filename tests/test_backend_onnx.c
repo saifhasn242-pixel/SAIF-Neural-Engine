@@ -47,6 +47,100 @@ static const SneOnnxApiBase g_complete     = { fake_get_api, fake_version };
 static const SneOnnxApiBase g_null_version = { fake_get_api, null_version };
 static const SneOnnxApiBase g_long_version = { fake_get_api, long_version };
 
+/*
+ * Stage 6.15 - a backend that carries int64.
+ *
+ * The engine has no int64 model file, so the byte path is driven through a
+ * table the test registers itself. The graph is one axis of two elements on
+ * both sides, and the typed run copies the input to the output, which is
+ * enough to prove that the byte size and not the element count decides the
+ * copy.
+ */
+#define FAKE_ELEMS 2u
+#define FAKE_WIDTH 8u
+
+static void fake_set_spec(SneTensorSpec *spec, const char *name)
+{
+    memset(spec, 0, sizeof(*spec));
+    memcpy(spec->name, name, strlen(name) + 1u);
+    spec->dtype = SNE_DTYPE_I64;
+    spec->rank = 1u;
+    spec->dims[0] = (int64_t)FAKE_ELEMS;
+    spec->elem_count = FAKE_ELEMS;
+    spec->byte_size = FAKE_ELEMS * FAKE_WIDTH;
+}
+
+static SneStatus fake_load(void *self, const char *path, SneModelInfo *out_info)
+{
+    (void)self;
+
+    if (path == NULL || out_info == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    memset(out_info, 0, sizeof(*out_info));
+    out_info->backend = SNE_BACKEND_LITERT;
+    out_info->abi_version = SNE_ADAPTER_ABI_VERSION;
+    out_info->input_count = 1u;
+    out_info->output_count = 1u;
+    out_info->parameter_count = 0u;
+    fake_set_spec(&out_info->inputs[0], "X");
+    fake_set_spec(&out_info->outputs[0], "Y");
+    return SNE_OK;
+}
+
+static SneStatus fake_run(void *self, const float *input, size_t input_len,
+                          float *output, size_t output_len)
+{
+    (void)self;
+    (void)input;
+    (void)input_len;
+    (void)output;
+    (void)output_len;
+    return SNE_ERR_INVALID_ARG;
+}
+
+static SneStatus fake_run_spec(void *self, const SneTensorSpec *input_spec,
+                               const void *input, const SneTensorSpec *output_spec,
+                               void *output)
+{
+    (void)self;
+
+    if (input_spec == NULL || output_spec == NULL || input == NULL || output == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    memcpy(output, input, output_spec->byte_size);
+    return SNE_OK;
+}
+
+static void fake_unload(void *self)
+{
+    (void)self;
+}
+
+static const char *fake_name(const void *self)
+{
+    (void)self;
+    return "fake";
+}
+
+static const SneAdapterOps g_fake_ops = {
+    0u,
+    fake_load,
+    fake_run,
+    fake_unload,
+    fake_name,
+    fake_run_spec
+};
+
+static const SneAdapterOps g_fake_no_spec_ops = {
+    0u,
+    fake_load,
+    fake_run,
+    fake_unload,
+    fake_name,
+    NULL
+};
+
 int main(void)
 {
     SneModelAdapter *adapter = NULL;
@@ -739,6 +833,118 @@ int main(void)
         check(sne_adapter_dtype_size(SNE_DTYPE_I64) == 8u,
               "dtype: the int64 width stays eight on the typed path");
 #endif
+    }
+
+    /*
+     * Stage 6.15 - the typed run through the adapter.
+     *
+     * The fake table is registered by the test, so every check below runs
+     * in both builds and the total does not depend on the machine. The
+     * refusals come first, then the int64 copy, then the same table without
+     * a typed run.
+     */
+    {
+        SneModelInfo  info;
+        SneTensorSpec in_spec;
+        SneTensorSpec out_spec;
+        int64_t       in_values[2];
+        int64_t       out_values[2];
+
+        in_values[0]  = 7;
+        in_values[1]  = -9;
+        out_values[0] = 0;
+        out_values[1] = 0;
+
+        check(sne_adapter_run_spec(NULL, NULL, NULL, NULL, NULL) == SNE_ERR_NULL_PTR,
+              "spec: run rejects a NULL adapter");
+
+        sne_adapter_reset_registry();
+        check(sne_adapter_register(SNE_BACKEND_LITERT, &g_fake_ops) == SNE_OK,
+              "spec: the fake table registers");
+        check(sne_adapter_create(SNE_BACKEND_LITERT, &adapter) == SNE_OK && adapter != NULL,
+              "spec: the fake adapter is built");
+
+        memset(&in_spec, 0, sizeof in_spec);
+        in_spec.dtype = SNE_DTYPE_I64;
+        in_spec.rank = 1u;
+        in_spec.dims[0] = (int64_t)FAKE_ELEMS;
+        in_spec.elem_count = FAKE_ELEMS;
+        in_spec.byte_size = FAKE_ELEMS * FAKE_WIDTH;
+        out_spec = in_spec;
+
+        check(sne_adapter_run_spec(adapter, &in_spec, in_values, &out_spec, out_values) == SNE_ERR_INVALID_ARG,
+              "spec: run refuses before load");
+        check(sne_adapter_load(adapter, "fake") == SNE_OK, "spec: the fake graph loads");
+        check(sne_adapter_info(adapter, &info) == SNE_OK &&
+              info.inputs[0].dtype == SNE_DTYPE_I64 &&
+              info.inputs[0].byte_size == FAKE_ELEMS * FAKE_WIDTH,
+              "spec: the fake graph declares int64");
+
+        in_spec  = info.inputs[0];
+        out_spec = info.outputs[0];
+
+        check(sne_adapter_run_spec(adapter, NULL, in_values, &out_spec, out_values) == SNE_ERR_NULL_PTR,
+              "spec: run rejects a NULL input spec");
+        check(sne_adapter_run_spec(adapter, &in_spec, in_values, NULL, out_values) == SNE_ERR_NULL_PTR,
+              "spec: run rejects a NULL output spec");
+        check(sne_adapter_run_spec(adapter, &in_spec, NULL, &out_spec, out_values) == SNE_ERR_NULL_PTR,
+              "spec: run rejects a NULL input buffer");
+        check(sne_adapter_run_spec(adapter, &in_spec, in_values, &out_spec, NULL) == SNE_ERR_NULL_PTR,
+              "spec: run rejects a NULL output buffer");
+
+        check(sne_adapter_run_spec(adapter, &in_spec, in_values, &out_spec, out_values) == SNE_OK &&
+              out_values[0] == 7 && out_values[1] == -9,
+              "spec: the int64 path copies the input");
+
+        out_values[0] = 0;
+        out_values[1] = 0;
+        in_spec.dtype = SNE_DTYPE_F32;
+        check(sne_adapter_run_spec(adapter, &in_spec, in_values, &out_spec, out_values) == SNE_ERR_INVALID_FORMAT &&
+              out_values[0] == 0 && out_values[1] == 0,
+              "spec: a float spec is refused on an int64 graph");
+
+        in_spec = info.inputs[0];
+        in_spec.elem_count = 1u;
+        check(sne_adapter_run_spec(adapter, &in_spec, in_values, &out_spec, out_values) == SNE_ERR_OUT_OF_RANGE,
+              "spec: a short element count is refused");
+
+        in_spec = info.inputs[0];
+        in_spec.byte_size = 4u;
+        check(sne_adapter_run_spec(adapter, &in_spec, in_values, &out_spec, out_values) == SNE_ERR_INVALID_FORMAT,
+              "spec: a wrong byte size is refused");
+
+        in_spec = info.inputs[0];
+        in_spec.rank = 0u;
+        check(sne_adapter_run_spec(adapter, &in_spec, in_values, &out_spec, out_values) == SNE_ERR_INVALID_FORMAT,
+              "spec: a zero rank is refused");
+
+        in_spec = info.inputs[0];
+        out_spec.dtype = SNE_DTYPE_I32;
+        check(sne_adapter_run_spec(adapter, &in_spec, in_values, &out_spec, out_values) == SNE_ERR_INVALID_FORMAT,
+              "spec: a wrong output dtype is refused");
+
+        out_spec = info.outputs[0];
+        check(sne_adapter_run_spec(adapter, &in_spec, in_values, &out_spec, out_values) == SNE_OK &&
+              out_values[0] == 7 && out_values[1] == -9,
+              "spec: the refused runs left the graph usable");
+
+        sne_adapter_destroy(adapter);
+        adapter = NULL;
+
+        check(sne_adapter_register(SNE_BACKEND_LITERT, &g_fake_no_spec_ops) == SNE_OK,
+              "spec: the table without a typed run registers");
+        check(sne_adapter_create(SNE_BACKEND_LITERT, &adapter) == SNE_OK && adapter != NULL,
+              "spec: the adapter without a typed run is built");
+        check(sne_adapter_load(adapter, "fake") == SNE_OK,
+              "spec: the graph loads without a typed run");
+        check(sne_adapter_run_spec(adapter, &in_spec, in_values, &out_spec, out_values) == SNE_ERR_INVALID_ARG,
+              "spec: a missing typed run is refused");
+
+        sne_adapter_destroy(adapter);
+        adapter = NULL;
+        sne_adapter_reset_registry();
+        check(sne_adapter_lookup(SNE_BACKEND_LITERT) == NULL,
+              "spec: the fake table is gone after the reset");
     }
 
     printf("\n%d passed, %d failed\n", g_pass, g_fail);

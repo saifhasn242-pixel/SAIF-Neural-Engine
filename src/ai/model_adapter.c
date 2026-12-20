@@ -310,6 +310,62 @@ SneStatus sne_adapter_run(SneModelAdapter *adapter, const float *input, size_t i
     return adapter->ops.run(adapter->context, input, input_len, output, output_len);
 }
 
+/*
+ * Stage 6.15 - the spec a caller hands to the typed run.
+ *
+ * The declared spec is the one the adapter holds from load. The given spec
+ * has to agree with it on the type, on the element count and on the byte
+ * size, and it has to be internally consistent on its own, because a spec
+ * whose byte size does not follow its own width would let a caller shrink
+ * a buffer the backend is about to fill.
+ */
+static SneStatus sne_adapter_check_run_spec(const SneTensorSpec *declared,
+                                            const SneTensorSpec *given)
+{
+    if (declared == NULL || given == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    if (given->dtype != declared->dtype) {
+        return SNE_ERR_INVALID_FORMAT;
+    }
+    if (given->elem_count != declared->elem_count) {
+        return SNE_ERR_OUT_OF_RANGE;
+    }
+    if (given->byte_size != declared->byte_size) {
+        return SNE_ERR_INVALID_FORMAT;
+    }
+    return sne_adapter_check_spec(given);
+}
+
+SneStatus sne_adapter_run_spec(SneModelAdapter *adapter,
+                               const SneTensorSpec *input_spec, const void *input,
+                               const SneTensorSpec *output_spec, void *output)
+{
+    SneStatus status;
+
+    if (adapter == NULL || input_spec == NULL || output_spec == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    if (input == NULL || output == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    if (adapter->loaded == 0) {
+        return SNE_ERR_INVALID_ARG;
+    }
+    status = sne_adapter_check_run_spec(&adapter->info.inputs[0], input_spec);
+    if (status != SNE_OK) {
+        return status;
+    }
+    status = sne_adapter_check_run_spec(&adapter->info.outputs[0], output_spec);
+    if (status != SNE_OK) {
+        return status;
+    }
+    if (adapter->ops.run_spec == NULL) {
+        return SNE_ERR_INVALID_ARG;
+    }
+    return adapter->ops.run_spec(adapter->context, input_spec, input, output_spec, output);
+}
+
 void sne_adapter_destroy(SneModelAdapter *adapter)
 {
     if (adapter == NULL) {

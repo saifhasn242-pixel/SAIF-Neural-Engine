@@ -92,6 +92,23 @@ typedef struct SneAdapterOps {
                      float *output, size_t output_len);
     void      (*unload)(void *self);
     const char *(*backend_name)(const void *self);
+
+    /*
+     * Stage 6.15 - the typed run.
+     *
+     * run carries float buffers and stays for the callers that already use
+     * it. run_spec carries the declared SneTensorSpec of each side and a
+     * void buffer, so a backend sizes the copy from byte_size instead of
+     * assuming four bytes per element. The adapter checks both specs
+     * against the info it holds before the call, so a caller cannot widen
+     * or narrow a buffer behind the backend's back.
+     *
+     * The member is last on purpose: a table written with the five members
+     * above still compiles and leaves run_spec NULL, and a NULL run_spec is
+     * refused by sne_adapter_run_spec instead of being called.
+     */
+    SneStatus (*run_spec)(void *self, const SneTensorSpec *input_spec, const void *input,
+                          const SneTensorSpec *output_spec, void *output);
 } SneAdapterOps;
 
 SneStatus sne_adapter_register(SneBackendKind kind, const SneAdapterOps *ops);
@@ -104,6 +121,9 @@ SneStatus sne_adapter_info(const SneModelAdapter *adapter, SneModelInfo *out_inf
 SneStatus sne_adapter_validate_input(const SneModelAdapter *adapter, size_t input_len);
 SneStatus sne_adapter_run(SneModelAdapter *adapter, const float *input, size_t input_len,
                           float *output, size_t output_len);
+SneStatus sne_adapter_run_spec(SneModelAdapter *adapter,
+                               const SneTensorSpec *input_spec, const void *input,
+                               const SneTensorSpec *output_spec, void *output);
 void      sne_adapter_destroy(SneModelAdapter *adapter);
 
 const char *sne_adapter_backend_name(SneBackendKind kind);
