@@ -318,10 +318,18 @@ SneStatus sne_adapter_run(SneModelAdapter *adapter, const float *input, size_t i
  * size, and it has to be internally consistent on its own, because a spec
  * whose byte size does not follow its own width would let a caller shrink
  * a buffer the backend is about to fill.
+ *
+ * Stage 6.16 adds the shape. The rank and every axis are compared with the
+ * declaration before the spec is measured on its own, so a caller cannot
+ * hand a [2,1] buffer to a [1,2] graph that happens to hold the same number
+ * of elements. The loop runs over the declared rank, which check_spec has
+ * already bounded, so a given rank past the cap cannot walk past the array.
  */
 static SneStatus sne_adapter_check_run_spec(const SneTensorSpec *declared,
                                             const SneTensorSpec *given)
 {
+    uint32_t i;
+
     if (declared == NULL || given == NULL) {
         return SNE_ERR_NULL_PTR;
     }
@@ -333,6 +341,14 @@ static SneStatus sne_adapter_check_run_spec(const SneTensorSpec *declared,
     }
     if (given->byte_size != declared->byte_size) {
         return SNE_ERR_INVALID_FORMAT;
+    }
+    if (given->rank != declared->rank) {
+        return SNE_ERR_INVALID_FORMAT;
+    }
+    for (i = 0u; i < declared->rank; ++i) {
+        if (given->dims[i] != declared->dims[i]) {
+            return SNE_ERR_INVALID_FORMAT;
+        }
     }
     return sne_adapter_check_spec(given);
 }

@@ -120,6 +120,29 @@ static SneStatus fake_run(void *self, const float *input, size_t input_len,
     return SNE_OK;
 }
 
+/*
+ * Stage 6.16 - the typed run of the fake backend.
+ *
+ * The adapter checks the specs before this call, so the body only has to
+ * prove that the bytes reached the backend and that the result came back.
+ */
+static SneStatus fake_run_spec(void *self, const SneTensorSpec *input_spec,
+                               const void *input, const SneTensorSpec *output_spec,
+                               void *output)
+{
+    FakeCtx     *ctx = (FakeCtx *)self;
+    const float *in_values = (const float *)input;
+    float       *out_values = (float *)output;
+
+    if (ctx == NULL || input_spec == NULL || output_spec == NULL ||
+        input == NULL || output == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+    ctx->runs += 1;
+    out_values[0] = in_values[0] + 2.0f * in_values[1];
+    return SNE_OK;
+}
+
 static void fake_unload(void *self)
 {
     (void)self;
@@ -137,7 +160,8 @@ static const SneAdapterOps g_fake_ops = {
     .load = fake_load,
     .run = fake_run,
     .unload = fake_unload,
-    .backend_name = fake_backend_name
+    .backend_name = fake_backend_name,
+    .run_spec = fake_run_spec
 };
 
 int main(void)
@@ -292,6 +316,103 @@ int main(void)
     check(sne_adapter_load(adapter, "models/fake.sne") == SNE_ERR_NULL_PTR, "load: a context free backend receives NULL");
     sne_adapter_destroy(adapter);
     adapter = NULL;
+
+    /*
+     * Stage 6.16 - the shape a caller hands to the typed run.
+     *
+     * The fake model declares its first input as [1,2] and its output as
+     * [1]. Every check below runs on the same adapter, so the block adds
+     * fifteen checks whatever the machine has.
+     */
+    {
+        SneTensorSpec in_spec;
+        SneTensorSpec out_spec;
+        float         in_vals[2];
+        float         out_vals[1];
+
+        in_vals[0]  = 1.0f;
+        in_vals[1]  = 2.0f;
+        out_vals[0] = -5.0f;
+
+        check(sne_adapter_register(SNE_BACKEND_NATIVE, &g_fake_ops) == SNE_OK,
+              "shape: the fake table registers");
+        check(sne_adapter_create(SNE_BACKEND_NATIVE, &adapter) == SNE_OK && adapter != NULL,
+              "shape: the fake adapter is built");
+        check(sne_adapter_load(adapter, "models/fake.sne") == SNE_OK,
+              "shape: the fake model loads");
+        check(sne_adapter_info(adapter, &info) == SNE_OK && info.inputs[0].rank == 2u &&
+              info.inputs[0].dims[0] == 1 && info.inputs[0].dims[1] == 2,
+              "shape: the first input is one by two");
+
+        in_spec  = info.inputs[0];
+        out_spec = info.outputs[0];
+
+        check(sne_adapter_run_spec(adapter, &in_spec, in_vals, &out_spec, out_vals) == SNE_OK &&
+              fabs((double)out_vals[0] - 5.0) < 1e-6,
+              "shape: the typed run reaches the backend");
+
+        out_vals[0] = -5.0f;
+        in_spec = info.inputs[0];
+        in_spec.dims[0] = 2;
+        in_spec.dims[1] = 1;
+        check(sne_adapter_run_spec(adapter, &in_spec, in_vals, &out_spec, out_vals) == SNE_ERR_INVALID_FORMAT &&
+              out_vals[0] == -5.0f,
+              "shape: a swapped axis is refused");
+
+        in_spec = info.inputs[0];
+        in_spec.rank = 1u;
+        in_spec.dims[0] = 2;
+        in_spec.dims[1] = 0;
+        check(sne_adapter_run_spec(adapter, &in_spec, in_vals, &out_spec, out_vals) == SNE_ERR_INVALID_FORMAT,
+              "shape: a rank mismatch is refused");
+
+        in_spec = info.inputs[0];
+        in_spec.rank = (uint32_t)SNE_ADAPTER_MAX_DIMS + 1u;
+        check(sne_adapter_run_spec(adapter, &in_spec, in_vals, &out_spec, out_vals) == SNE_ERR_INVALID_FORMAT,
+              "shape: a rank past the cap is refused");
+
+        in_spec = info.inputs[0];
+        in_spec.dims[1] = 0;
+        check(sne_adapter_run_spec(adapter, &in_spec, in_vals, &out_spec, out_vals) == SNE_ERR_INVALID_FORMAT,
+              "shape: a zero axis is refused");
+
+        in_spec = info.inputs[0];
+        in_spec.dims[1] = -2;
+        check(sne_adapter_run_spec(adapter, &in_spec, in_vals, &out_spec, out_vals) == SNE_ERR_INVALID_FORMAT,
+              "shape: a negative axis is refused");
+
+        in_spec = info.inputs[0];
+        in_spec.elem_count = 0u;
+        check(sne_adapter_run_spec(adapter, &in_spec, in_vals, &out_spec, out_vals) == SNE_ERR_OUT_OF_RANGE,
+              "shape: a zero element count is refused");
+
+        in_spec = info.inputs[0];
+        in_spec.byte_size = 0u;
+        check(sne_adapter_run_spec(adapter, &in_spec, in_vals, &out_spec, out_vals) == SNE_ERR_INVALID_FORMAT,
+              "shape: a zero byte size is refused");
+
+        in_spec = info.inputs[0];
+        in_spec.dtype = SNE_DTYPE_UNKNOWN;
+        check(sne_adapter_run_spec(adapter, &in_spec, in_vals, &out_spec, out_vals) == SNE_ERR_INVALID_FORMAT,
+              "shape: an unknown type is refused");
+
+        in_spec = info.inputs[0];
+        out_spec = info.outputs[0];
+        out_spec.rank = 2u;
+        out_spec.dims[0] = 1;
+        out_spec.dims[1] = 1;
+        check(sne_adapter_run_spec(adapter, &in_spec, in_vals, &out_spec, out_vals) == SNE_ERR_INVALID_FORMAT,
+              "shape: an output rank mismatch is refused");
+
+        in_spec  = info.inputs[0];
+        out_spec = info.outputs[0];
+        check(sne_adapter_run_spec(adapter, &in_spec, in_vals, &out_spec, out_vals) == SNE_OK &&
+              fabs((double)out_vals[0] - 5.0) < 1e-6,
+              "shape: the refused runs left the model usable");
+
+        sne_adapter_destroy(adapter);
+        adapter = NULL;
+    }
 
     printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
