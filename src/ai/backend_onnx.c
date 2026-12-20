@@ -808,15 +808,23 @@ SneStatus sne_backend_onnx_session_output_name(size_t index, char *out_name, siz
  * CastTypeInfoToTensorInfo returns a borrowed pointer. It is owned by the
  * OrtTypeInfo and dies with it, so ReleaseTypeInfo is the only release here
  * and the tensor info is never freed on its own.
+ *
+ * Stage 6.13 adds the element type. The graph declares its own type and the
+ * declaration is read here, next to the dimensions, so the caller gets the
+ * shape and the type from one probe and cannot pair a shape with a stale
+ * type. out_type is optional: a caller that only needs the shape passes
+ * NULL and pays nothing.
  */
 static SneStatus onnx_tensor_shape(int is_input, size_t index, int64_t *dims,
                                    size_t dims_capacity, size_t *out_rank,
-                                   size_t *out_elements)
+                                   size_t *out_elements,
+                                   ONNXTensorElementDataType *out_type)
 {
     const OrtApi *api = onnx_api();
     OrtTypeInfo  *type_info = NULL;
     const OrtTensorTypeAndShapeInfo *tensor_info = NULL;
     OrtStatus    *ort_status;
+    ONNXTensorElementDataType onnx_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
     size_t        rank = 0u;
     size_t        elements = 0u;
 
@@ -825,6 +833,9 @@ static SneStatus onnx_tensor_shape(int is_input, size_t index, int64_t *dims,
     }
     *out_rank = 0u;
     *out_elements = 0u;
+    if (out_type != NULL) {
+        *out_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+    }
     if (dims_capacity == 0u) {
         return SNE_ERR_INVALID_ARG;
     }
@@ -879,6 +890,13 @@ static SneStatus onnx_tensor_shape(int is_input, size_t index, int64_t *dims,
         return SNE_ERR_INVALID_FORMAT;
     }
 
+    ort_status = api->GetTensorElementType(tensor_info, &onnx_type);
+    if (ort_status != NULL) {
+        api->ReleaseStatus(ort_status);
+        api->ReleaseTypeInfo(type_info);
+        return SNE_ERR_INVALID_FORMAT;
+    }
+
     api->ReleaseTypeInfo(type_info);
 
     if (elements == 0u) {
@@ -887,6 +905,9 @@ static SneStatus onnx_tensor_shape(int is_input, size_t index, int64_t *dims,
 
     *out_rank = rank;
     *out_elements = elements;
+    if (out_type != NULL) {
+        *out_type = onnx_type;
+    }
     return SNE_OK;
 }
 #endif
@@ -938,12 +959,12 @@ SneStatus sne_backend_onnx_run(const float *input, size_t input_length,
         }
 
         status = onnx_tensor_shape(1, 0u, input_dims, SNE_ONNX_MAX_RANK,
-                                   &input_rank, &input_elements);
+                                   &input_rank, &input_elements, NULL);
         if (status != SNE_OK) {
             return status;
         }
         status = onnx_tensor_shape(0, 0u, output_dims, SNE_ONNX_MAX_RANK,
-                                   &output_rank, &output_elements);
+                                   &output_rank, &output_elements, NULL);
         if (status != SNE_OK) {
             return status;
         }
@@ -1114,6 +1135,48 @@ SneStatus sne_backend_onnx_run(const float *input, size_t input_length,
 
 #if SNE_ONNX_HEADER_AVAILABLE
 /*
+ * Stage 6.13 - the element type of a tensor.
+ *
+ * The graph declares its own element type, so the width is read from the
+ * declaration instead of being assumed to be float. Only the two types the
+ * engine can carry through a float buffer are accepted here; anything else
+ * is refused rather than silently reinterpreted, because a byte size that
+ * does not match the buffer would make every later bounds check wrong.
+ *
+ * The multiplication goes through sne_check_mul_overflow, so a declared
+ * element count that cannot be multiplied by the width is refused with
+ * SNE_ERR_OVERFLOW instead of wrapping into a small byte size.
+ */
+static SneStatus onnx_fill_spec_dtype(ONNXTensorElementDataType onnx_type,
+                                      size_t elements, SneTensorSpec *spec)
+{
+    size_t unit = 0u;
+
+    if (spec == NULL) {
+        return SNE_ERR_NULL_PTR;
+    }
+
+    switch (onnx_type) {
+    case ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT:
+        spec->dtype = SNE_DTYPE_F32;
+        unit = 4u;
+        break;
+    case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64:
+        spec->dtype = SNE_DTYPE_I64;
+        unit = 8u;
+        break;
+    default:
+        return SNE_ERR_INVALID_FORMAT;
+    }
+
+    if (sne_check_mul_overflow(elements, unit, &spec->byte_size) != SNE_OK) {
+        return SNE_ERR_OVERFLOW;
+    }
+
+    return SNE_OK;
+}
+
+/*
  * Every rule sne_adapter_check_info enforces is enforced here first. The
  * adapter runs its own check after load returns, and a failure there would
  * leave a live session behind a model the adapter refuses to mark loaded,
@@ -1123,6 +1186,7 @@ SneStatus sne_backend_onnx_run(const float *input, size_t input_length,
 static SneStatus onnx_fill_spec(int is_input, size_t index, SneTensorSpec *spec)
 {
     int64_t  dims[SNE_ONNX_MAX_RANK];
+    ONNXTensorElementDataType onnx_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
     size_t   rank = 0u;
     size_t   elements = 0u;
     size_t   i;
@@ -1136,7 +1200,7 @@ static SneStatus onnx_fill_spec(int is_input, size_t index, SneTensorSpec *spec)
     memset(spec, 0, sizeof(*spec));
 
     status = onnx_tensor_shape(is_input, index, dims, SNE_ONNX_MAX_RANK,
-                               &rank, &elements);
+                               &rank, &elements, &onnx_type);
     if (status != SNE_OK) {
         return status;
     }
@@ -1167,10 +1231,13 @@ static SneStatus onnx_fill_spec(int is_input, size_t index, SneTensorSpec *spec)
         spec->dims[i] = dims[i];
     }
 
-    spec->dtype = SNE_DTYPE_F32;
+    status = onnx_fill_spec_dtype(onnx_type, elements, spec);
+    if (status != SNE_OK) {
+        return status;
+    }
+
     spec->rank = (uint32_t)rank;
     spec->elem_count = elements;
-    spec->byte_size = elements * sizeof(float);
     return SNE_OK;
 }
 
