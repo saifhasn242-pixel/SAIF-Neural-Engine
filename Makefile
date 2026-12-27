@@ -3,6 +3,18 @@ CFLAGS = -std=c11 -Wall -Wextra -Wpedantic -g
 INCLUDES = -Iinclude
 LIBS = -lm
 
+# GNU make predefines RM as "rm -f". That is the POSIX spelling and the one the
+# clean recipe wants, but mingw32-make on a host without the MSYS tools has no
+# rm on PATH, and the recipe then fails before it deletes anything. The Windows
+# branch spells the same deletion with the shell that is actually present.
+# $(OS) is set to Windows_NT by the Windows environment itself, so the branch is
+# chosen by the host and not by a flag the caller has to remember.
+ifeq ($(OS),Windows_NT)
+RM = cmd /C del /Q /F
+else
+RM = rm -f
+endif
+
 TARGET = saif_engine.exe
 
 SRC = $(wildcard src/*.c src/core/*.c src/ai/*.c src/platform/*.c src/engineering/digital_logic/*.c)
@@ -11,6 +23,7 @@ HEADERS = $(wildcard include/*.h include/core/*.h include/ai/*.h include/platfor
 TEST_BINS = test_error.exe test_memory.exe test_math.exe test_digital_logic.exe test_truth_table.exe test_boolean_expression.exe test_boolean_equivalence.exe test_boolean_simplification.exe test_circuit.exe test_circuit_sim.exe test_circuit_verify.exe test_network.exe test_activation.exe test_forward.exe test_init.exe test_loss.exe test_backprop.exe test_serialize.exe test_xor_demo.exe test_model_roundtrip.exe test_model_adapter.exe test_backend_native.exe test_backend_onnx.exe
 DEMO_BINS = circuit_demo.exe xor_demo.exe roundtrip_demo.exe
 TRACK_BINS = test_boolean_simplification_track.exe
+CLEAN_BINS = $(wildcard $(TARGET) $(TEST_BINS) $(DEMO_BINS) $(TRACK_BINS))
 
 all: $(TARGET)
 
@@ -131,10 +144,12 @@ demo: $(DEMO_BINS)
 test-track: $(TRACK_BINS)
 	./test_boolean_simplification_track.exe
 
-# GNU make predefines RM as "rm -f", which is the POSIX spelling and the one
-# the recipes below use. On a host where rm is not on PATH, override it on the
-# command line: mingw32-make clean RM="cmd /C del /Q"
+# del reports a missing file as an error, so the recipe passes only the names
+# that exist at the moment it runs. $(wildcard) is expanded when the recipe
+# runs, not when the file is read, so a binary built after this line was
+# written is still removed. An empty list prints one line and exits zero, which
+# keeps clean idempotent on a tree that is already clean.
 clean:
-	$(RM) $(TARGET) $(TEST_BINS) $(DEMO_BINS) $(TRACK_BINS)
+	$(if $(CLEAN_BINS),$(RM) $(CLEAN_BINS),echo clean: no binary to remove)
 
 .PHONY: all test test-track demo clean
