@@ -3,6 +3,7 @@
 #include "engineering/boolean_simplification.h"
 #include "engineering/boolean_expression.h"
 #include "engineering/truth_table.h"
+#include "core/sne_memory.h"
 
 static unsigned int tests_passed = 0U;
 static unsigned int tests_failed = 0U;
@@ -565,6 +566,132 @@ static void test_failure_preserves_expression(void)
     sne_boolean_expression_destroy(&expression);
 }
 
+#if defined(SNE_MEMORY_TRACK)
+
+/*
+ * Reusing a populated expression must not leave a live block behind.
+ * The count is taken around the call, so the assertion is a number
+ * produced by this build and not an expectation.
+ */
+static void test_reuse_leaves_no_live_block(void)
+{
+    SneTruthTable table = {0};
+    SneBooleanExpression expression = {0};
+    TestOperation operation = TEST_OPERATION_XOR;
+    size_t before;
+    size_t after;
+    SneStatus status;
+
+    CHECK(build_non_empty_expression(&expression) == 1);
+
+    status = sne_truth_table_generate(
+        2U,
+        evaluate_two_input_function,
+        &operation,
+        &table
+    );
+
+    CHECK(status == SNE_OK);
+
+    if (status != SNE_OK) {
+        sne_boolean_expression_destroy(&expression);
+        return;
+    }
+
+    before = sne_memory_live_blocks();
+
+    status = sne_boolean_simplify_sop(&table, &expression);
+
+    after = sne_memory_live_blocks();
+
+    CHECK(status == SNE_OK);
+    CHECK(after == before);
+
+    printf("live blocks before reuse: %lu\n",
+           (unsigned long)before);
+    printf("live blocks after reuse:  %lu\n",
+           (unsigned long)after);
+
+    sne_boolean_expression_destroy(&expression);
+    sne_truth_table_destroy(&table);
+
+    printf("live blocks after destroy: %lu\n",
+           (unsigned long)sne_memory_live_blocks());
+
+    CHECK(sne_memory_live_blocks() == 0U);
+}
+
+/*
+ * Sweep a forced failure across every allocation the call makes.
+ * A failure masked by a later success would return SNE_OK here,
+ * and the sweep would stop early with the expression replaced.
+ */
+static void test_allocation_failure_is_not_masked(void)
+{
+    SneTruthTable table = {0};
+    TestOperation operation = TEST_OPERATION_XOR;
+    size_t fail_index;
+    size_t swept = 0U;
+    SneStatus status;
+
+    status = sne_truth_table_generate(
+        2U,
+        evaluate_two_input_function,
+        &operation,
+        &table
+    );
+
+    CHECK(status == SNE_OK);
+
+    if (status != SNE_OK) {
+        return;
+    }
+
+    for (fail_index = 1U; fail_index <= 64U; ++fail_index) {
+        SneBooleanExpression expression = {0};
+        SneBooleanLiteral *saved_literals;
+        size_t saved_terms;
+
+        if (build_non_empty_expression(&expression) != 1) {
+            CHECK(0);
+            break;
+        }
+
+        saved_literals = expression.literals;
+        saved_terms = expression.num_terms;
+
+        sne_memory_fail_at(fail_index);
+
+        status = sne_boolean_simplify_sop(&table, &expression);
+
+        sne_memory_fail_clear();
+
+        if (status == SNE_OK) {
+            /* Every allocation succeeded: the sweep is complete. */
+            CHECK(expression.literals != NULL);
+            sne_boolean_expression_destroy(&expression);
+            break;
+        }
+
+        ++swept;
+
+        CHECK(status == SNE_ERR_ALLOC_FAILED);
+        CHECK(expression.literals == saved_literals);
+        CHECK(expression.num_terms == saved_terms);
+
+        sne_boolean_expression_destroy(&expression);
+    }
+
+    printf("allocation failures swept: %lu\n",
+           (unsigned long)swept);
+
+    CHECK(swept > 0U);
+
+    sne_truth_table_destroy(&table);
+}
+
+#endif /* SNE_MEMORY_TRACK */
+
 int main(void)
 {
     printf("=== Boolean Simplification Tests ===\n");
@@ -616,6 +743,14 @@ int main(void)
 
     printf("\nTesting failure preserves the old expression...\n");
     test_failure_preserves_expression();
+
+#if defined(SNE_MEMORY_TRACK)
+    printf("\nTesting reuse leaves no live block...\n");
+    test_reuse_leaves_no_live_block();
+
+    printf("\nTesting allocation failure is not masked...\n");
+    test_allocation_failure_is_not_masked();
+#endif
 
     printf("\nTests passed: %u\n", tests_passed);
     printf("Tests failed: %u\n", tests_failed);

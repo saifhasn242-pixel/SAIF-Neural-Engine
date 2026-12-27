@@ -23,11 +23,44 @@ void *sne_calloc(
     SneStatus *out_status
 );
 
-/* Free memory and reset the pointer to NULL. */
+/*
+ * Release a block obtained from sne_alloc or sne_calloc.
+ * A NULL pointer is accepted and does nothing.
+ */
+void sne_release(void *ptr);
+
+/*
+ * Free memory and reset the pointer to NULL.
+ *
+ * The tracked build routes the release through sne_release so that the
+ * live-block counter sees it. The default build keeps calling free
+ * directly, so its behaviour and its link dependencies are unchanged.
+ */
+#if defined(SNE_MEMORY_TRACK)
+
+#define SNE_SAFE_FREE(ptr) \
+    do {                   \
+        sne_release(ptr);  \
+        (ptr) = NULL;      \
+    } while (0)
+
+/* Live blocks currently owned through this module. */
+size_t sne_memory_live_blocks(void);
+
+/* Make the allocation whose 1-based index is index fail. 0 disables. */
+void sne_memory_fail_at(size_t index);
+
+/* Disable failure injection and reset the allocation counter. */
+void sne_memory_fail_clear(void);
+
+#else
+
 #define SNE_SAFE_FREE(ptr) \
     do {                   \
         free(ptr);         \
         (ptr) = NULL;      \
     } while (0)
+
+#endif /* SNE_MEMORY_TRACK */
 
 #endif /* SNE_MEMORY_H */

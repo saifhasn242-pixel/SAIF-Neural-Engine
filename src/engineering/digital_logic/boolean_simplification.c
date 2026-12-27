@@ -190,6 +190,7 @@ SneStatus sne_boolean_simplify_sop(
     /* Constant LOW function. */
     if (high_count == 0U) {
         result.num_terms = 0U;
+        sne_boolean_expression_destroy(out_expression);
         *out_expression = result;
         return SNE_OK;
     }
@@ -212,6 +213,7 @@ SneStatus sne_boolean_simplify_sop(
                 SNE_BOOLEAN_LITERAL_DONT_CARE;
         }
 
+        sne_boolean_expression_destroy(out_expression);
         *out_expression = result;
         return SNE_OK;
     }
@@ -306,19 +308,30 @@ SneStatus sne_boolean_simplify_sop(
      * number of currently uncovered HIGH minterms.
      */
     {
+        SneStatus cover_status = SNE_OK;
+        SneStatus select_status = SNE_OK;
+
         unsigned char *covered = sne_calloc(
             num_rows,
             sizeof(*covered),
-            &status
+            &cover_status
         );
 
         unsigned char *selected = sne_calloc(
             primes.count,
             sizeof(*selected),
-            &status
+            &select_status
         );
 
         if (covered == NULL || selected == NULL) {
+            status = (covered == NULL)
+                ? cover_status
+                : select_status;
+
+            if (status == SNE_OK) {
+                status = SNE_ERR_ALLOC_FAILED;
+            }
+
             SNE_SAFE_FREE(covered);
             SNE_SAFE_FREE(selected);
             goto cleanup;
@@ -439,6 +452,7 @@ SneStatus sne_boolean_simplify_sop(
         SNE_SAFE_FREE(selected);
     }
 
+    sne_boolean_expression_destroy(out_expression);
     *out_expression = result;
     status = SNE_OK;
 

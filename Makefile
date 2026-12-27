@@ -92,6 +92,9 @@ xor_demo.exe: src/demo/xor_demo_main.c src/ai/xor_demo.c src/ai/backprop.c src/a
 roundtrip_demo.exe: src/demo/roundtrip_main.c src/ai/model_roundtrip.c src/ai/xor_demo.c src/ai/serialize.c src/ai/backprop.c src/ai/loss.c src/ai/forward.c src/ai/activation.c src/ai/init.c src/ai/network.c src/core/math_ops.c src/core/sne_memory.c src/core/sne_error.c $(HEADERS)
 	$(CC) $(CFLAGS) $(INCLUDES) $^ -o $@ $(LIBS)
 
+test_boolean_simplification_track.exe: tests/test_boolean_simplification.c src/engineering/digital_logic/boolean_simplification.c src/engineering/digital_logic/boolean_equivalence.c src/engineering/digital_logic/boolean_expression.c src/engineering/digital_logic/truth_table.c src/engineering/digital_logic/digital_logic.c src/core/sne_memory.c src/core/sne_error.c $(HEADERS)
+	$(CC) $(CFLAGS) -DSNE_MEMORY_TRACK $(INCLUDES) tests/test_boolean_simplification.c src/engineering/digital_logic/boolean_simplification.c src/engineering/digital_logic/boolean_equivalence.c src/engineering/digital_logic/boolean_expression.c src/engineering/digital_logic/truth_table.c src/engineering/digital_logic/digital_logic.c src/core/sne_memory.c src/core/sne_error.c -o $@ $(LIBS)
+
 test: $(TEST_BINS)
 	.\test_error.exe
 	.\test_memory.exe
@@ -122,6 +125,9 @@ demo: circuit_demo.exe xor_demo.exe roundtrip_demo.exe
 	.\xor_demo.exe
 	.\roundtrip_demo.exe
 
+test-track: test_boolean_simplification_track.exe
+	.\test_boolean_simplification_track.exe
+
 clean:
 	cmd /C "if exist $(TARGET) del /Q $(TARGET)"
 	cmd /C "if exist test_error.exe del /Q test_error.exe"
@@ -151,4 +157,4 @@ clean:
 	cmd /C "if exist xor_demo.exe del /Q xor_demo.exe"
 	cmd /C "if exist roundtrip_demo.exe del /Q roundtrip_demo.exe"
 
-.PHONY: all test demo clean
+.PHONY: all test test-track demo clean
