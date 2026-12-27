@@ -4,7 +4,7 @@
 - **Branch:** `gate4-stage4.1`
 - **Head at writing:** `d08deb6` — Stage 6.19: close the Gate 6 exit review on the clean-clone run
 - **Written:** December 21, 2026
-- **Revised:** December 27, 2026 at `2e2a51e` — criteria 7 and 8 Met, Stage 7.3f verified; evidence in Sections 9, 10, 11 and 12
+- **Revised:** December 27, 2026 at `39574742` — criteria 7 and 8 Met, Stage 7.3f verified; evidence in Sections 9, 10, 11 and 12
 - **Status:** Open — Stage 7.3 complete; criteria 7 and 8 Met, the other seven Pending
 
 ## 1. Purpose
@@ -164,4 +164,4 @@ The two builds together are what the criterion asks for. The default build compi
 
 One limit is recorded here too, and it is the same one Section 11 records. The filter contains `error`, and the tracked compile line is visible only because it links `sne_error.c`. A target that linked neither would be invisible in this output. The criterion is still satisfied, because a warning would have matched the pattern on its own text, but the visibility of a command line in this log is not evidence that the command line was clean.
 
-Nothing in `src/`, `include/`, `tests/` or `Makefile` changed to close this criterion. It was closed by running a target that already existed under a filter that could see the thing being asked about.
+Nothing in `src/`, `include/`, `tests/` or `Makefile` changed to close this criterion. It was closed by running a target that already existed under a filter that could see the thing being asked about. Seven criteria remain Pending.
