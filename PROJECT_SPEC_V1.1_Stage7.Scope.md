@@ -4,8 +4,7 @@
 - **Branch:** `gate4-stage4.1`
 - **Head at writing:** `d08deb6` — Stage 6.19: close the Gate 6 exit review on the clean-clone run
 - **Written:** December 21, 2026
-- **Revised:** December 27, 2026 at `b14e440` — criterion 7 Met, evidence in Section 9
-- **Status:** Open — Stage 7.3 in progress; criterion 7 Met, the other eight Pending
+- **Status:** Proposed — Gate 7 not opened, no stage started
 
 ## 1. Purpose
 
@@ -23,8 +22,6 @@ Four items were carried out of Gate 6 and are the raw material of this gate:
 2. Mixed dtype graphs are deferred; the run path requires the input type to equal the output type.
 3. `third_party/`, `onnxruntime.dll` and `models/tiny_identity.onnx` remain untracked.
 4. The header build is invoked by hand; the `Makefile` target builds the default variant, and `clean` does not remove `test_backend_onnx_onnx.exe`.
-
-Item 4 is now closed on its second half. `clean` removed `test_backend_onnx_onnx.exe` at `b14e440`, and that binary turned out to be the one survivor of the `5da69ee` run — the stale artifact the item named. The header target itself is still Stage 7.5 and still Pending.
 
 ## 3. Theme
 
@@ -56,7 +53,7 @@ Stage 7.6 is the one that needs a decision before it can be scoped: the adapter 
 | 4 | A real `int64` graph loads and runs through the adapter | Pending |
 | 5 | Mixed dtype is either converted as declared or refused with a named status | Pending |
 | 6 | `mingw32-make test-onnx-header` exists and passes | Pending |
-| 7 | `clean` removes every binary the `Makefile` can build | **Met** at `b14e440` |
+| 7 | `clean` removes every binary the `Makefile` can build | Pending |
 | 8 | No compiler warning under `-Wall -Wextra -Wpedantic` in any build | Pending |
 | 9 | A clean clone reproduces every suite | Pending |
 
@@ -77,32 +74,4 @@ Gate 7 also does not touch the main engine sources. `SRC` in the `Makefile` stay
 
 ## 8. Status
 
-Gate 7 is open at Stage 7.3. Criterion 7 is Met and recorded in Section 9; the remaining eight criteria are Pending. Stage 7.6 still needs a decision before it can be scoped.
-
-## 9. Criterion 7 — Evidence
-
-Criterion 7 reads: `clean` removes every binary the `Makefile` can build. It took three commits, and the first two did not satisfy it.
-
-| Commit | Change | Result of the run |
-|---|---|---|
-| `a3bd8b4` | Stage 7.3b: `cmd /C del` replaced by `$(RM)`, `\` replaced by `./` | `clean` died in `process_begin`; 25 binaries survived |
-| `5da69ee` | Stage 7.3c: `RM` chosen by `$(OS)`, `CLEAN_BINS` a wildcard over the four lists | 24 deleted, 1 survived |
-| `b14e440` | Stage 7.3d: `CLEAN_BINS` is `$(wildcard *.exe)` | 25 deleted, 0 survived |
-
-The `a3bd8b4` run is the one worth keeping. GNU make predefines `RM` as `rm -f`, and that reading was correct; the host was the problem. `mingw32-make` on a machine without the MSYS tools has no `rm` on `PATH`, so the recipe failed before it deleted anything:
-
-```
-process_begin: CreateProcess(NULL, rm -f saif_engine.exe ...) failed.
-make (e=2): The system cannot find the file specified.
-Makefile:138: recipe for target 'clean' failed
-```
-
-A clean that prints an error and deletes nothing is worse than the twenty seven lines it replaced, so the failure is recorded here rather than dropped.
-
-The `5da69ee` run deleted twenty four names and left one behind. A second `clean` then printed `clean: no binary to remove` and exited zero, which proved the recipe idempotent and proved the survivor was in none of the four lists. It was `test_backend_onnx_onnx.exe`, the stale artifact named in Section 2 item 4. Enumerating names cannot close that gap, because the gap is exactly the set of names nobody wrote down.
-
-The `b14e440` run is the evidence for the criterion. The recipe deleted twenty five binaries including `test_backend_onnx_onnx.exe`, the count that followed was `0`, and a second `clean` printed `clean: no binary to remove` and exited zero. The same run rebuilt the twenty three test binaries and reproduced the counts unchanged: 289 in the default simplification suite, 318 in the tracked suite, and 200 passed 0 failed in the ONNX seam.
-
-`CLEAN_BINS` is `$(wildcard *.exe)` because `.gitignore` lists `*.exe`: no binary in this tree is tracked and none is a source of truth. The glob is expanded when the recipe runs, so it sees the tree as it is at that moment. The recipe keeps its `$(if ...)` guard so an empty tree prints one line and exits zero without a leading `-` that would hide a real failure.
-
-No compile line, no flag, no source list and no prerequisite changed across the three commits. The `$^` that passes `$(HEADERS)` to `gcc` is untouched and remains a separate item.
+Gate 7 is not opened by this record. It needs approval of the stage list in Section 4, and a decision on Stage 7.6, before Stage 7.2 begins.
