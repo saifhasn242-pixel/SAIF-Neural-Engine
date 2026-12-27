@@ -23,7 +23,13 @@ HEADERS = $(wildcard include/*.h include/core/*.h include/ai/*.h include/platfor
 TEST_BINS = test_error.exe test_memory.exe test_math.exe test_digital_logic.exe test_truth_table.exe test_boolean_expression.exe test_boolean_equivalence.exe test_boolean_simplification.exe test_circuit.exe test_circuit_sim.exe test_circuit_verify.exe test_network.exe test_activation.exe test_forward.exe test_init.exe test_loss.exe test_backprop.exe test_serialize.exe test_xor_demo.exe test_model_roundtrip.exe test_model_adapter.exe test_backend_native.exe test_backend_onnx.exe
 DEMO_BINS = circuit_demo.exe xor_demo.exe roundtrip_demo.exe
 TRACK_BINS = test_boolean_simplification_track.exe
-CLEAN_BINS = $(wildcard $(TARGET) $(TEST_BINS) $(DEMO_BINS) $(TRACK_BINS))
+
+# Every .exe in the tree is a build artifact: .gitignore lists *.exe, so no
+# binary here is tracked and none is a source of truth. Enumerating the names
+# this file happens to know about left one behind on the 5da69ee run, because a
+# binary built by an older Makefile or by hand is not in any of the lists. The
+# glob is expanded when the recipe runs, so it sees the tree as it is then.
+CLEAN_BINS = $(wildcard *.exe)
 
 all: $(TARGET)
 
@@ -145,10 +151,9 @@ test-track: $(TRACK_BINS)
 	./test_boolean_simplification_track.exe
 
 # del reports a missing file as an error, so the recipe passes only the names
-# that exist at the moment it runs. $(wildcard) is expanded when the recipe
-# runs, not when the file is read, so a binary built after this line was
-# written is still removed. An empty list prints one line and exits zero, which
-# keeps clean idempotent on a tree that is already clean.
+# that exist at the moment it runs. An empty list prints one line and exits
+# zero, which keeps clean idempotent on a tree that is already clean without a
+# leading - that would hide a real failure behind a silent success.
 clean:
 	$(if $(CLEAN_BINS),$(RM) $(CLEAN_BINS),echo clean: no binary to remove)
 
