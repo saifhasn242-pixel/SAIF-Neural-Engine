@@ -4,7 +4,7 @@
 - **Branch:** `gate4-stage4.1`
 - **Head at writing:** `d08deb6` — Stage 6.19: close the Gate 6 exit review on the clean-clone run
 - **Written:** December 21, 2026
-- **Revised:** December 27, 2026 at `b63c377` — criterion 7 Met, Stage 7.3f verified, evidence in Sections 9 and 10
+- **Revised:** December 27, 2026 at `cd8e2fc` — criterion 7 Met, Stage 7.3f verified, criterion 8 clean in the default build; evidence in Sections 9, 10 and 11
 - **Status:** Open — Stage 7.3 complete; criterion 7 Met, the other eight Pending
 
 ## 1. Purpose
@@ -57,7 +57,7 @@ Stage 7.6 is the one that needs a decision before it can be scoped: the adapter 
 | 5 | Mixed dtype is either converted as declared or refused with a named status | Pending |
 | 6 | `mingw32-make test-onnx-header` exists and passes | Pending |
 | 7 | `clean` removes every binary the `Makefile` can build | **Met** at `b14e440` |
-| 8 | No compiler warning under `-Wall -Wextra -Wpedantic` in any build | Pending |
+| 8 | No compiler warning under `-Wall -Wextra -Wpedantic` in any build | Pending — default build clean at `cd8e2fc`; the tracked build not yet run |
 | 9 | A clean clone reproduces every suite | Pending |
 
 Criterion 9 is deliberately last and deliberately Pending: Gate 6 closed it only after the run, and Gate 7 will not close it any earlier.
@@ -77,7 +77,7 @@ Gate 7 also does not touch the main engine sources. `SRC` in the `Makefile` stay
 
 ## 8. Status
 
-Gate 7 is open at Stage 7.3. Criterion 7 is Met and recorded in Section 9; Stage 7.3f is verified and recorded in Section 10; the remaining eight criteria are Pending. Stage 7.6 still needs a decision before it can be scoped.
+Gate 7 is open at Stage 7.3. Criterion 7 is Met and recorded in Section 9; Stage 7.3f is verified and recorded in Section 10; the default build is warning-free and recorded in Section 11; the remaining eight criteria are Pending. Stage 7.6 still needs a decision before it can be scoped.
 
 ## 9. Criterion 7 — Evidence
 
@@ -121,6 +121,25 @@ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude tests/test_circuit.c src/engi
 
 Compare the same target at `b14e440`, where thirty one header paths sat between `sne_error.c` and `-o`. The counts did not move: 289 in the default simplification suite, 318 in the tracked suite, 200 passed 0 failed in the ONNX seam, and every per-suite total identical to the `b14e440` run. `clean` deleted twenty four binaries and the second `clean` printed nothing to remove.
 
-One limit is recorded rather than glossed. The run filtered make output through `Select-String -Pattern 'PASSED|passed, |FAIL|rror'`, and that pattern has no `warning` in it, so a warning would not have been printed. Criterion 8 is therefore not proved by this run and stays Pending; it needs a run whose filter includes `warning` or no filter at all.
+One limit is recorded rather than glossed. The run filtered make output through `Select-String -Pattern 'PASSED|passed, |FAIL|rror'`, and that pattern has no `warning` in it, so a warning would not have been printed. Criterion 8 is therefore not proved by this run and stays Pending; it needs a run whose filter includes `warning` or no filter at all. Section 11 is that run.
 
 A defect in the commit itself is also recorded. `b63c377` was built on the tree of `b14e440` instead of the tree of `984a5ec`, so it carried the `Makefile` change and silently reverted this record to its `d08deb6` text. The next commit restores the record and adds this section. The `Makefile` in `b63c377` is correct and unchanged by the repair.
+
+## 11. Criterion 8 — Evidence, Default Build
+
+Criterion 8 reads: no compiler warning under `-Wall -Wextra -Wpedantic` in any build. The run recorded here is the default build only.
+
+The filter that hid warnings in Section 10 was replaced by one that names them:
+
+```
+mingw32-make clean
+mingw32-make test 2>&1 | Select-String -Pattern 'warning|error|PASSED|passed, |FAIL'
+```
+
+`2>&1` is what makes the check meaningful: `gcc` writes diagnostics to stderr, and without the redirect a warning would never reach the filter. The pattern now contains `warning`, so any diagnostic line would have been printed. None was. Nineteen compile lines appear in the output and not one of them is followed by a diagnostic.
+
+A second limit is recorded. The pattern also contains `error`, and that is why nineteen of the twenty three compile lines are visible at all: every one of them links `src/core/sne_error.c`, whose path contains the substring. The four targets that do not link it — `test_math`, `test_digital_logic`, `test_activation` and `test_loss` — never match the pattern, so their compile lines are absent from the output. Their warnings would still have been caught, because a diagnostic line contains the word `warning` whatever target produced it, but their command lines are not evidence of anything in this run. A run with no filter at all is the only way to see all twenty three.
+
+The counts are unchanged from `b14e440` and `b63c377`: 289 in the default simplification suite, 200 passed 0 failed in the ONNX seam, and every per-suite total identical. `clean` deleted twenty four binaries before the build.
+
+What this run does not cover is the tracked build. `mingw32-make test-track` compiles the simplification suite again with `-DSNE_MEMORY_TRACK`, which is a different command line and therefore a different build under the wording of the criterion. Until that target is run under the same filter, criterion 8 stays Pending and Section 5 says so.
